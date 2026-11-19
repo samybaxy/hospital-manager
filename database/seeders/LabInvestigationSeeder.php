@@ -30,7 +30,11 @@ class LabInvestigationSeeder extends Seeder
         '24-Hour Urine Protein',
         'COVID-19 PCR',
         'Influenza PCR',
-        'Rheumatoid Factor'
+        'Rheumatoid Factor',
+        // Common enough in Nigeria to appear twice as often
+        'Malaria Parasite (Blood Film)',
+        'Malaria Parasite (Blood Film)',
+        'Malaria Rapid Diagnostic Test',
     ];
     
     /**
@@ -387,6 +391,9 @@ class LabInvestigationSeeder extends Seeder
             ];
         }
         
+        // Pick-list tests (malaria film, RDT) are positive or negative as a whole
+        $positive = rand(1, 100) <= 30;
+
         foreach ($parameters as $param) {
             // Validate parameter structure
             if (!is_array($param)) {
@@ -398,7 +405,58 @@ class LabInvestigationSeeder extends Seeder
             $param_name = $param['name'] ?? 'Unknown Parameter';
             $param_unit = $param['unit'] ?? '';
             $param_ref_range = $param['reference_range'] ?? null;
+
+            // Pick-list results (malaria film, RDT): mostly normal, sometimes not
+            if (!empty($param['options']) && is_array($param['options'])) {
+                $normal = $param['normal_values'] ?? [];
+                $abnormal_options = array_values(array_diff($param['options'], $normal, ['Invalid']));
+                $value = ($positive && $abnormal_options)
+                    ? $abnormal_options[array_rand($abnormal_options)]
+                    : ($normal[0] ?? $param['options'][0]);
+                $flagged = !in_array($value, $normal, true);
+                $results[] = [
+                    'id' => $param_id,
+                    'name' => $param_name,
+                    'unit' => $param_unit,
+                    'value' => $value,
+                    'options' => $param['options'],
+                    'normal_values' => $normal,
+                    'is_abnormal' => $flagged,
+                    'is_critical' => false,
+                    'flag' => $flagged ? 'A' : 'N',
+                ];
+                if ($flagged) {
+                    $is_abnormal = 1;
+                    $abnormal_parameters[] = $param_name;
+                }
+                continue;
+            }
             
+            // Parasite density: only on a positive film; above the critical range now and then
+            if (!empty($param['critical_range']['max']) && empty($param_ref_range)) {
+                if (!$positive) {
+                    continue;
+                }
+                $value = rand(1, 10) === 1 ? rand(100001, 300000) : rand(200, 60000);
+                $critical = $value > (float) $param['critical_range']['max'];
+                $results[] = [
+                    'id' => $param_id,
+                    'name' => $param_name,
+                    'unit' => $param_unit,
+                    'value' => (string) $value,
+                    'critical_range' => $param['critical_range'],
+                    'is_abnormal' => true,
+                    'is_critical' => $critical,
+                    'flag' => $critical ? 'HH' : 'A',
+                ];
+                $is_abnormal = 1;
+                if ($critical) {
+                    $is_critical = 1;
+                    $critical_parameters[] = $param_name;
+                }
+                continue;
+            }
+
             // Skip parameter if no reference range is available
             if (empty($param_ref_range) || !is_array($param_ref_range)) {
                 continue;

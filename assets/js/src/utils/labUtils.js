@@ -142,6 +142,11 @@ export const rangeText = (range, gender, age) => {
 /** H / L / HH / LL / '' for a numeric value against its ranges. */
 export const autoFlag = (value, param, gender, age) => {
   if (value === '' || value === null || value === undefined) return '';
+  // Pick-list results (e.g. malaria film "Seen"): anything but a normal value is abnormal
+  if (Array.isArray(param.normal_values) && param.normal_values.length && Number.isNaN(Number(value))) {
+    const normal = param.normal_values.map((v) => String(v).toLowerCase());
+    return normal.includes(String(value).trim().toLowerCase()) ? 'N' : 'A';
+  }
   const n = Number(value);
   if (Number.isNaN(n)) return '';
   const critical = pickRange(param.critical_range, gender, age);

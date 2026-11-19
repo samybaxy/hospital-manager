@@ -64,7 +64,9 @@ const LabResultsForm = ({ investigation, onSubmit, onCancel, loading = false }) 
         unit: p.unit || old.unit || '',
         reference_range: p.reference_range || old.reference_range || null,
         critical_range: p.critical_range || old.critical_range || null,
-        value: old.value ?? '',
+        options: p.options || old.options || null,
+        normal_values: p.normal_values || old.normal_values || null,
+        value: old.value ?? '', // pick-lists start blank: a result must be chosen, not assumed
         flag: old.flag && old.flag !== autoFlag(old.value, p, gender, age) ? old.flag : '',
         notes: old.notes || '',
         fixed: true,
@@ -105,6 +107,7 @@ const LabResultsForm = ({ investigation, onSubmit, onCancel, loading = false }) 
           unit: r.unit || '',
           reference_range: r.reference_range || null,
           critical_range: r.critical_range || null,
+          ...(r.normal_values ? { normal_values: r.normal_values } : {}),
           flag: shownFlag(r),
           notes: r.notes || '',
         })),
@@ -154,14 +157,26 @@ const LabResultsForm = ({ investigation, onSubmit, onCancel, loading = false }) 
                     {range && <p className="text-xs text-gray-500 mt-1">Reference {range}{row.unit ? ` ${row.unit}` : ''}</p>}
                   </div>
                   <div className="sm:col-span-3">
-                    <input
-                      className={inputClass}
-                      value={row.value}
-                      inputMode="decimal"
-                      onChange={(e) => update(index, 'value', e.target.value)}
-                      placeholder="Value"
-                      aria-label={`Value for ${row.name || 'parameter'}`}
-                    />
+                    {Array.isArray(row.options) && row.options.length ? (
+                      <select
+                        className={inputClass}
+                        value={row.value}
+                        onChange={(e) => update(index, 'value', e.target.value)}
+                        aria-label={`Value for ${row.name || 'parameter'}`}
+                      >
+                        {!row.options.includes(row.value) && <option value={row.value}>{row.value || 'Choose…'}</option>}
+                        {row.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    ) : (
+                      <input
+                        className={inputClass}
+                        value={row.value}
+                        inputMode="decimal"
+                        onChange={(e) => update(index, 'value', e.target.value)}
+                        placeholder="Value"
+                        aria-label={`Value for ${row.name || 'parameter'}`}
+                      />
+                    )}
                   </div>
                   {!row.fixed && (
                     <div className="sm:col-span-1">

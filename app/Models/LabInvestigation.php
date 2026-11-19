@@ -442,6 +442,14 @@ class LabInvestigation extends BaseModel
             $critical = in_array($flag, ['HH', 'LL', 'C', 'CRITICAL', 'CRIT'], true);
             $abnormal = $critical || in_array($flag, ['H', 'L', 'A', 'HIGH', 'LOW', 'ABNORMAL', 'POS', 'POSITIVE'], true);
 
+            // Pick-list results: anything other than a normal value is abnormal
+            if ($flag === '' && !empty($param['normal_values']) && is_array($param['normal_values'])
+                && isset($param['value']) && trim((string) $param['value']) !== '' && !is_numeric($param['value'])) {
+                $normal = array_map('strtolower', array_map('strval', $param['normal_values']));
+                $abnormal = !in_array(strtolower(trim((string) $param['value'])), $normal, true);
+                $results['parameters'][$i]['flag'] = $abnormal ? 'A' : 'N';
+            }
+
             if ($flag === '' && isset($param['value']) && is_numeric($param['value'])) {
                 $value = (float) $param['value'];
                 $range = $pick($param['reference_range'] ?? null);
