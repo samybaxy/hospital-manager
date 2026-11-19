@@ -125,7 +125,11 @@ export function AuthProvider({ children }) {
         return { success: true };
       }
 
-      const message = (response.data && response.data.message) || 'Invalid credentials';
+      // An empty answer means something ended the request before our endpoint replied
+      // (Jetpack's Account Protection does this), so the password may well be right.
+      const message = !response.data
+        ? 'Sign-in was interrupted by the site before it finished. A security plugin may be blocking this account.'
+        : response.data.message || 'Invalid credentials';
       setError(message);
       return { success: false, message };
     } catch (err) {
@@ -137,7 +141,10 @@ export function AuthProvider({ children }) {
         if (data.fresh_nonce) {
           setNonce(data.fresh_nonce);
         } else {
+          // Core rejected the nonce because a login cookie appeared after this page
+          // loaded (e.g. wp-admin in another tab). Only a nonce for that session works.
           authService.clearSession();
+          await fetchSessionNonce();
         }
         return login(username, password, rememberMe, true);
       }
