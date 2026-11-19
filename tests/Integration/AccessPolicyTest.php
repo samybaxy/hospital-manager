@@ -86,7 +86,7 @@ class AccessPolicyTest extends TestCase
     {
         return [
             'visitation_id' => $visit_id, 'patient_id' => $patient_id, 'doctor_id' => $this->doctor,
-            'lab_tech_id' => $this->users['lab_tech'], 'sample_type' => 'Blood', 'request_notes' => 'FBC',
+            'lab_tech_id' => $this->users['lab_tech'], 'sample_type' => 'Blood', 'test_type' => 'Full Blood Count', 'request_notes' => 'FBC',
         ];
     }
 
@@ -155,12 +155,16 @@ class AccessPolicyTest extends TestCase
 
     public function test_who_can_look_patients_up()
     {
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'lab_tech', 'pharmacy_staff'] as $role) {
+        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'pharmacy_staff'] as $role) {
             $this->assertAllowed($role, 'GET', '/patients');
             $this->assertAllowed($role, 'GET', "/patients/{$this->other_patient}");
         }
-        $this->assertDenied('inventory_manager', 'GET', '/patients');
-        $this->assertDenied('inventory_manager', 'GET', "/patients/{$this->other_patient}");
+        // The lab sees what a lab request carries, not patient records
+        foreach (['lab_tech', 'inventory_manager'] as $role) {
+            $this->assertDenied($role, 'GET', '/patients');
+            $this->assertDenied($role, 'GET', "/patients/{$this->other_patient}");
+            $this->assertDenied($role, 'GET', "/patients/{$this->other_patient}/visitations");
+        }
     }
 
     public function test_who_can_create_edit_and_delete_patients()
@@ -189,11 +193,11 @@ class AccessPolicyTest extends TestCase
 
     public function test_who_can_read_and_write_visits()
     {
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'lab_tech'] as $role) {
+        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'] as $role) {
             $this->assertAllowed($role, 'GET', '/visitations');
             $this->assertAllowed($role, 'GET', "/visitations/{$this->other_visit}");
         }
-        foreach (['pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'GET', '/visitations');
             $this->assertDenied($role, 'GET', "/visitations/{$this->other_visit}");
         }
@@ -223,11 +227,21 @@ class AccessPolicyTest extends TestCase
             $this->assertDenied($role, 'DELETE', "/lab-investigations/{$lab}");
         }
 
-        foreach (['administrator', 'doctor', 'lab_tech'] as $role) {
+        // The lab moves requests along and enters results; the requesting doctor may
+        // only cancel (LabRequestWorkflowTest covers that)
+        foreach (['administrator', 'lab_tech'] as $role) {
             $this->assertAllowed($role, 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'in_progress']);
+        }
+        $this->assertDenied('doctor', 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'in_progress']);
+        foreach (['doctor', 'hospital_nurse', 'hospital_staff', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
+            $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}/results", ['test_results' => ['parameters' => [['name' => 'Hb', 'value' => '12']]]]);
         }
         foreach (['hospital_nurse', 'hospital_staff', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'completed']);
+        }
+        // Request edits: administrators and the requesting doctor, not the lab
+        foreach (['lab_tech', 'hospital_nurse', 'patient'] as $role) {
+            $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}", ['priority' => 'urgent']);
         }
     }
 
@@ -421,7 +435,7 @@ class AccessPolicyTest extends TestCase
         foreach (array_keys(AccessPolicy::MAP) as $capability) {
             // Appointments too: patients see, book and cancel their own
             // (AppointmentController enforces "own")
-            $expected = in_array($capability, ['view_patients', 'view_patient_records', 'view_appointments', 'schedule_appointments'], true);
+            $expected = in_array($capability, ['view_patients', 'view_patient_records', 'view_lab_investigations', 'view_appointments', 'schedule_appointments'], true);
             $this->assertSame($expected, AccessPolicy::patientsOwnRecords($capability), $capability);
             $this->assertNotContains('patient', AccessPolicy::rolesFor($capability), "patients must never get blanket '{$capability}'");
         }

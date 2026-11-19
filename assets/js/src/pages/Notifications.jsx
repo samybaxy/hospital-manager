@@ -1,24 +1,32 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import { api } from '../services/apiService';
 
 /** `read` comes back as "0"/"1" (or a boolean); normalise it. */
 const isRead = (notification) => {
-  const value = notification.read ?? isRead(notification);
+  // (This used to call itself when `read` was missing: infinite recursion.)
+  const value = notification.read ?? notification.is_read;
   return value === true || value === 1 || value === '1';
 };
 
 const TYPE_LABELS = {
   appointment: 'Appointment',
   lab_result: 'Lab result',
+  lab_results: 'Lab result',
+  lab_request: 'Lab request',
   visitation: 'Visit',
   message: 'Message',
   inventory: 'Inventory',
   system: 'System',
 };
 
+/** Lab notifications carry the request ID: open it on the lab page. */
+const LAB_TYPES = ['lab_request', 'lab_results', 'lab_result', 'lab_results_notification'];
+
 const Notifications = () => {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -150,7 +158,19 @@ const Notifications = () => {
                       )}
                     </div>
                   </div>
-                  <div className="mt-4 sm:mt-0 sm:ml-6">
+                  <div className="mt-4 sm:mt-0 sm:ml-6 flex flex-wrap gap-2">
+                    {LAB_TYPES.includes(notification.type) && notification.reference_id && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          if (!isRead(notification)) markAsRead(notification.ID);
+                          navigate(`/lab-investigations?view=${notification.reference_id}`);
+                        }}
+                      >
+                        Open request
+                      </Button>
+                    )}
                     {!isRead(notification) && (
                       <Button 
                         variant="secondary" 

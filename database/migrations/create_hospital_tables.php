@@ -88,9 +88,11 @@ class CreateHospitalTables
             visitation_id bigint(20) NOT NULL,
             patient_id bigint(20) NOT NULL,
             doctor_id bigint(20) NOT NULL,
-            lab_tech_id bigint(20) NOT NULL,
+            lab_tech_id bigint(20) NOT NULL DEFAULT 0,
             test_type varchar(100) NOT NULL,
             sample_type varchar(100) NULL,
+            provisional_diagnosis text NULL,
+            priority enum('routine','urgent','stat') NOT NULL DEFAULT 'routine',
             request_notes text NULL,
             lab_notes text NULL,
             test_results JSON NULL,
@@ -98,9 +100,12 @@ class CreateHospitalTables
             is_abnormal tinyint(1) DEFAULT 0,
             is_critical tinyint(1) DEFAULT 0,
             status enum('requested','sample_collected','in_progress','completed','verified','cancelled') NOT NULL DEFAULT 'requested',
+            results_at datetime NULL,
             created_at datetime DEFAULT CURRENT_TIMESTAMP,
             updated_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (ID),
+            KEY created_at (created_at),
+            KEY results_at (results_at),
             KEY visitation_id (visitation_id),
             KEY patient_id (patient_id),
             KEY doctor_id (doctor_id),
@@ -437,7 +442,7 @@ class CreateHospitalTables
      * IF NOT EXISTS, which dbDelta reads as a table called "IF"), no spaces
      * inside ENUM lists, and no inline CONSTRAINT lines.
      */
-    const SCHEMA_VERSION = '1.1.0';
+    const SCHEMA_VERSION = '1.2.0';
 
     /** Every table up() creates (without the prefix). */
     public static function tables()

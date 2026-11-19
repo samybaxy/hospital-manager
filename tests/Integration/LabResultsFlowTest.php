@@ -194,14 +194,14 @@ class LabResultsFlowTest extends TestCase
         $this->assertSame('requested', $this->labRow()['status']);
     }
 
-    public function test_general_update_persists()
+    public function test_lab_notes_are_saved_with_a_status_change()
     {
-        $response = $this->putAs($this->lab_tech, '', ['lab_notes' => 'Sample haemolysed, recollect', 'sample_type' => 'Whole Blood']);
+        $response = $this->putAs($this->lab_tech, '/status', ['status' => 'sample_collected', 'lab_notes' => 'Sample haemolysed, recollect']);
 
         $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
         $row = $this->labRow();
         $this->assertSame('Sample haemolysed, recollect', $row['lab_notes']);
-        $this->assertSame('Whole Blood', $row['sample_type']);
+        $this->assertSame('sample_collected', $row['status']);
     }
 
     // ------------------------------------------------------------------ lab request

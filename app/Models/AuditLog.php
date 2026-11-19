@@ -16,6 +16,7 @@ class AuditLog extends BaseModel
         'action',
         'entity_type',
         'entity_id',
+        'changes',
         'details',
         'ip_address',
         'user_agent',

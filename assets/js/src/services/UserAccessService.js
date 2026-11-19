@@ -325,6 +325,43 @@ class UserAccessService {
   }
 
   /**
+   * Whether the user may request lab tests for this visit. Mirrors the API
+   * (AccessPolicy): doctors only for visits where they are the visit's doctor.
+   * @param {Object} visit - Visit with doctor_id
+   * @returns {boolean}
+   */
+  canRequestLabsForVisit(visit) {
+    if (!visit || !this.hasAccess('request_lab_investigations')) {
+      return false;
+    }
+    if (!this.hasAccess('own_lab_requests_only')) {
+      return true;
+    }
+    const doctorId = this.accessData?.doctorId;
+    return doctorId != null && Number(visit.doctor_id) === Number(doctorId);
+  }
+
+  /**
+   * Whether the user may edit or cancel this lab request: administrators, or the
+   * doctor who made it, until the lab has reported results.
+   * @param {Object} lab - Lab request with doctor_id and status
+   * @returns {boolean}
+   */
+  canChangeLabRequest(lab) {
+    if (!lab || !this.hasAccess('edit_lab_requests')) {
+      return false;
+    }
+    if (['completed', 'verified', 'cancelled'].includes(lab.status)) {
+      return false;
+    }
+    if (!this.hasAccess('own_lab_requests_only')) {
+      return true;
+    }
+    const doctorId = this.accessData?.doctorId;
+    return doctorId != null && Number(lab.doctor_id) === Number(doctorId);
+  }
+
+  /**
    * Check if user can schedule appointments
    * @returns {boolean} - Whether user can schedule appointments
    */

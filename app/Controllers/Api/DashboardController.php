@@ -157,12 +157,15 @@ class DashboardController extends WP_REST_Controller
      */
     private function get_lab_dashboard($user_id) 
     {
-        $pending_tests = LabInvestigation::getPendingForTech($user_id);
+        // Requests go to the whole lab, so the worklist is the lab's (most urgent first),
+        // not only the ones already assigned to this technician.
+        $pending_tests = LabInvestigation::getPendingForTech(null, 20);
         $completed_tests = LabInvestigation::getCompletedCountForTechToday($user_id);
 
         return new WP_REST_Response([
             'pending_tests' => $this->models_to_array($pending_tests),
-            'tests_completed_today' => $completed_tests
+            'tests_completed_today' => $completed_tests,
+            'lab' => \HospitalManager\Services\LabResultService::getDashboardStats(),
         ], 200);
     }
 

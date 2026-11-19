@@ -120,7 +120,7 @@ class LabInvestigationSeeder extends Seeder
             if ($count >= $maxRecords) break;
             
             // Get patient and doctor IDs from visitation
-            $visitation = $wpdb->get_row("SELECT patient_id, doctor_id FROM {$wpdb->prefix}hm_visitations WHERE ID = {$visitation_id}");
+            $visitation = $wpdb->get_row("SELECT patient_id, doctor_id, diagnosis FROM {$wpdb->prefix}hm_visitations WHERE ID = {$visitation_id}");
             
             if (!$visitation) continue;
             
@@ -207,10 +207,22 @@ class LabInvestigationSeeder extends Seeder
                 // Generate realistic updated_at date based on status
                 $updated_at = $this->generateUpdatedDate($created_at, $status);
                 
+                // Work not yet picked up belongs to the whole lab (lab_tech_id 0), as
+                // requests made in the app do; finished work has a technician.
+                $outstanding = in_array($status, ['requested', 'sample_collected', 'in_progress'], true);
+                if ($status === 'requested') {
+                    $lab_tech_id = 0;
+                }
+                $roll = rand(1, 10);
+                $priority = $roll === 1 ? 'stat' : ($roll <= 3 ? 'urgent' : 'routine');
+
                 $data = [
                     'visitation_id' => $visitation_id,
                     'doctor_id' => $visitation->doctor_id,
                     'lab_tech_id' => $lab_tech_id,
+                    'provisional_diagnosis' => $visitation->diagnosis ?: 'Under evaluation',
+                    'priority' => $priority,
+                    'results_at' => $outstanding || $status === 'cancelled' ? null : $updated_at,
                     'patient_id' => $visitation->patient_id,
                     'test_type' => $test_type,
                     'sample_type' => $sample_type,

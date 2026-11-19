@@ -27,7 +27,7 @@ const Visitations = () => {
   // Use a ref to track if this is the first render
   const isFirstRender = useRef(true);
   
-  const { hasAccess, role, canEditVisit: canEditVisitRecord } = useUserAccess();
+  const { hasAccess, role, canEditVisit: canEditVisitRecord, canRequestLabsForVisit } = useUserAccess();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -332,20 +332,17 @@ const Visitations = () => {
 
   const canDeleteVisit = () => hasAccess('delete_visitation');
 
-  // Requesting a lab test (POST /lab-investigations): administrators and doctors
-  const canAddLabInvestigation = () => hasAccess('request_lab_investigations');
+  // Requesting a lab test (POST /lab-investigations): administrators, and doctors for
+  // visits where they are the visit's doctor
+  const canAddLabInvestigation = (visit) => hasAccess('request_lab_investigations') && canRequestLabsForVisit(visit);
 
   // Handle redirecting to lab investigations page with visit data
   const handleAddLabInvestigation = (visitation) => {
     // Navigate to LabInvestigations page with query parameters
+    // Patient and doctor come from the visit; the request goes to the whole lab
     const params = new URLSearchParams({
       action: 'add',
       visitation_id: visitation.ID,
-      patient_id: visitation.patient_id,
-      doctor_id: visitation.doctor_id,
-      lab_tech_id: user?.ID || '',
-      patient_name: visitation.patient_name || '',
-      doctor_name: visitation.doctor_name || ''
     });
     
     navigate(`/lab-investigations?${params.toString()}`);
@@ -510,7 +507,7 @@ const Visitations = () => {
                 <span>Edit</span>
               </Button>
             )}
-            {canAddLabInvestigation() && (
+            {canAddLabInvestigation(visitation) && (
               <Button 
                 variant="success" 
                 size="sm" 
@@ -743,7 +740,7 @@ const Visitations = () => {
                         <span>Edit</span>
                       </Button>
                     )}
-                    {canAddLabInvestigation() && (
+                    {canAddLabInvestigation(visitation) && (
                       <Button 
                         variant="success" 
                         size="sm" 

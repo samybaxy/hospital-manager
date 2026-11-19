@@ -42,17 +42,26 @@ class AccessPolicy
      * Note: the "developer" role is the desk officer (RoleService::ROLE_DESK_OFFICER).
      */
     const MAP = [
-        // Look patients up: list, search, view, visit history, HMO list for forms
+        // Look patients up: list, search, view, visit history, HMO list for forms.
+        // Not lab_tech: the lab sees only what a request carries (view_lab_investigations).
         'view_patients' => [
             'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
-            'lab_tech', 'pharmacy_staff', self::OWN,
+            'pharmacy_staff', self::OWN,
         ],
         'create_patients' => ['administrator', 'developer', 'doctor', 'hospital_staff'],
         'edit_patients'   => ['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'],
         'delete_patients' => ['administrator'],
 
-        // Read clinical records: visitations, lab investigations, lab reference data
+        // Read clinical records: visitations (diagnoses, treatment, history)
         'view_patient_records' => [
+            'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+            self::OWN,
+        ],
+
+        // The lab worklist and lab reference data. A lab request carries what the lab
+        // needs (name, age, sex, provisional diagnosis, tests); LabInvestigationService
+        // gives lab-only users nothing more.
+        'view_lab_investigations' => [
             'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
             'lab_tech', self::OWN,
         ],
@@ -62,9 +71,14 @@ class AccessPolicy
         'edit_visitation'   => ['administrator', self::DOCTOR_OWN, 'hospital_nurse'], // doctors: their own visits
         'delete_visitation' => ['administrator'],
 
-        // Lab investigations: requesting/cancelling tests vs entering results
-        'manage_lab_investigations' => ['administrator', 'doctor'],
-        'update_lab_results'        => ['administrator', 'doctor', 'lab_tech'],
+        // Lab investigations. Doctors request and edit tests only for visits where they
+        // are the visit's doctor, and change a request's status only to cancel their own
+        // (LabInvestigationController::update_status). Results come from the lab.
+        // Requests are never deleted by doctors, so their edit history stays complete.
+        'request_lab_investigations' => ['administrator', self::DOCTOR_OWN],
+        'delete_lab_investigations'  => ['administrator'],
+        'update_lab_results'         => ['administrator', 'lab_tech'],
+        'update_lab_status'          => ['administrator', 'lab_tech', self::DOCTOR_OWN],
 
         // Appointments (AppointmentController applies the "own" limits: doctors see
         // and update their own appointments, patients book, see and cancel their own)
@@ -147,7 +161,7 @@ class AccessPolicy
         }
 
         if (in_array(self::DOCTOR_OWN, $allowed, true) && in_array('doctor', $roles, true)
-            && self::doctorOwnsRequestedVisit($request, $user->ID)) {
+            && (self::doctorOwnsRequestedVisit($request, $user->ID) || self::doctorOwnsRequestedLab($request, $user->ID))) {
             return true;
         }
 
@@ -231,10 +245,12 @@ class AccessPolicy
         $is_patient = $user && in_array('patient', (array) $user->roles, true);
         $records = self::allowsUser($user, 'view_patient_records') || $is_patient; // patients: own
 
+        $labs = self::allowsUser($user, 'view_lab_investigations') || $is_patient; // patients: own
+
         return [
             'patients'                   => self::allowsUser($user, 'view_patients'),   // patient list/search menu
             'visitations'                => $records,
-            'lab_dashboard'              => $records,
+            'lab_dashboard'              => $labs,
             'create_patients'            => self::allowsUser($user, 'create_patients'),
             'edit_patients'              => self::allowsUser($user, 'edit_patients'),
             'delete_patients'            => self::allowsUser($user, 'delete_patients'),
@@ -245,10 +261,19 @@ class AccessPolicy
             // true = only visits where visit.doctor_id is this user's doctor record (see doctor_id in /access)
             'edit_own_visits_only'       => self::doctorOwnOnly($user, 'edit_visitation'),
             'delete_visitation'          => self::allowsUser($user, 'delete_visitation'),
-            'request_lab_investigations' => self::allowsUser($user, 'manage_lab_investigations'),
-            'delete_lab_results'         => self::allowsUser($user, 'manage_lab_investigations'),
+            // Request a test, and edit a request (every edit is audited with what changed)
+            'request_lab_investigations' => self::allowsUser($user, 'request_lab_investigations'),
+            'edit_lab_requests'          => self::allowsUser($user, 'request_lab_investigations'),
+            // true = only for visits / requests where this user is the doctor (doctor_id in /access)
+            'own_lab_requests_only'      => self::doctorOwnOnly($user, 'request_lab_investigations'),
+            'delete_lab_results'         => self::allowsUser($user, 'delete_lab_investigations'),
             'add_lab_results'            => self::allowsUser($user, 'update_lab_results'),
             'edit_lab_results'           => self::allowsUser($user, 'update_lab_results'),
+            // Move a request through the lab (all statuses) or, for doctors, cancel it
+            'update_lab_status'          => self::allowsAll($user, 'update_lab_status'),
+            'cancel_lab_requests'        => self::allowsUser($user, 'update_lab_status'),
+            // Only users who may read clinical records see full patient details on lab screens
+            'lab_patient_details'        => self::allowsUser($user, 'view_patient_records'),
         ];
     }
 
@@ -298,6 +323,51 @@ class AccessPolicy
         }
 
         return !$other_doctor;
+    }
+
+    /** Doctor record that requested a lab investigation, read straight from the database. */
+    private static function labDoctorId($lab_id)
+    {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare(
+            "SELECT doctor_id FROM {$wpdb->prefix}hm_lab_investigations WHERE ID = %d",
+            $lab_id
+        ));
+    }
+
+    /**
+     * Doctors limited to their own patients' labs:
+     *  - POST /lab-investigations: the visit must be theirs, and the request is
+     *    recorded under them (an empty doctor_id is filled in by the controller);
+     *  - PUT /lab-investigations/{id} and /{id}/status: only requests they made.
+     * Handing a request to another doctor (doctor_id in the body) is refused.
+     */
+    private static function doctorOwnsRequestedLab($request, $user_id)
+    {
+        $route = preg_replace('#^/hospital-manager/v1#', '', (string) $request->get_route());
+        $method = strtoupper($request->get_method());
+
+        $own_doctor_id = self::doctorRecordId($user_id);
+        if (!$own_doctor_id) {
+            return false;
+        }
+
+        $new_doctor = $request->get_param('doctor_id');
+        if ($new_doctor !== null && $new_doctor !== '' && (int) $new_doctor !== $own_doctor_id) {
+            return false;
+        }
+
+        if ($route === '/lab-investigations' && $method === 'POST') {
+            $visit_doctor = self::visitColumn((int) $request->get_param('visitation_id'), 'doctor_id');
+            return $visit_doctor !== null && (int) $visit_doctor === $own_doctor_id;
+        }
+
+        if ($method === 'PUT' && preg_match('#^/lab-investigations/(\d+)(/status)?$#', $route, $m)) {
+            $owner = self::labDoctorId((int) $m[1]);
+            return $owner !== null && (int) $owner === $own_doctor_id;
+        }
+
+        return false;
     }
 
     /**
