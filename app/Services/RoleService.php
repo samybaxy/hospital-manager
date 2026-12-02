@@ -251,7 +251,7 @@ class RoleService extends BaseService
         add_role('doctor', 'Doctor', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => true,
+            'create_patients' => false, // patients are registered by front desk and nurses
             'edit_patient' => false,
             'delete_patients' => false,
             'edit_doctors' => false,
@@ -366,7 +366,7 @@ class RoleService extends BaseService
         add_role('hospital_nurse', 'Hospital Nurse', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => false,
+            'create_patients' => true,
             'edit_patients' => true,
             'edit_doctors' => false,
             'delete_patients' => false,

@@ -48,7 +48,7 @@ class AccessPolicy
             'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
             'pharmacy_staff', self::OWN,
         ],
-        'create_patients' => ['administrator', 'developer', 'doctor', 'hospital_staff'],
+        'create_patients' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'], // registration is front desk and nursing work, not doctors
         'edit_patients'   => ['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'],
         'delete_patients' => ['administrator'],
 

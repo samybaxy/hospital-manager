@@ -85,7 +85,7 @@ const AppRoutes = () => {
           </ProtectedRoute>
         } />
         <Route path="/patients/new" element={
-          <ProtectedRoute routeName="patients">
+          <ProtectedRoute routeName="create_patients">
             <AddPatient />
           </ProtectedRoute>
         } />

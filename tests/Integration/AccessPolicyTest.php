@@ -171,12 +171,16 @@ class AccessPolicyTest extends TestCase
     {
         $new = ['first_name' => 'New', 'last_name' => 'Patient', 'phone' => '08055555555', 'gender' => 'Female', 'age' => 40];
 
-        foreach (['administrator', 'developer', 'doctor', 'hospital_staff'] as $role) {
+        // Registration is front desk and nursing work: doctors can't add patients
+        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff'] as $role) {
             $this->assertAllowed($role, 'POST', '/patients', $new);
         }
-        foreach (['hospital_nurse', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['doctor', 'lab_tech', 'pharmacy_staff', 'inventory_manager', 'patient'] as $role) {
             $this->assertDenied($role, 'POST', '/patients', $new);
         }
+        // The app hides "Add New Patient" by the same rule
+        $this->assertFalse(AccessPolicy::accessFlags(get_user_by('id', $this->users['doctor']))['create_patients']);
+        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']))['create_patients']);
 
         foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'] as $role) {
             $this->assertAllowed($role, 'PUT', "/patients/{$this->other_patient}", ['first_name' => 'Someone']);
