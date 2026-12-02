@@ -182,6 +182,52 @@ class DashboardControllerTest extends TestCase
     }
     
     /**
+     * The doctor's dashboard counts only their own visits, lab requests and appointments,
+     * and lists recent results with the critical ones first.
+     */
+    public function testDoctorDashboardSummaryIsTheirOwn()
+    {
+        global $wpdb;
+        $other = $this->createTestDoctor(['user_id' => $this->createUserWithRole('doctor')]);
+        $other_visit = Visitation::create([
+            'patient_id' => $this->test_patient->ID, 'doctor_id' => $other->ID,
+            'date' => date('Y-m-d'), 'time' => '10:00:00',
+        ])->ID;
+        $visit = (int) $wpdb->get_var($wpdb->prepare("SELECT ID FROM {$wpdb->prefix}hm_visitations WHERE doctor_id = %d LIMIT 1", $this->test_doctor->ID));
+        $now = current_time('mysql');
+        $lab = function ($doctor, $visit, $extra) use ($now) {
+            return LabInvestigation::create(array_merge([
+                'visitation_id' => $visit, 'patient_id' => $this->test_patient->ID, 'doctor_id' => $doctor,
+                'test_type' => 'Malaria Parasite (Blood Film)', 'created_at' => $now,
+            ], $extra))->ID;
+        };
+        $normal = $lab($this->test_doctor->ID, $visit, ['status' => 'completed', 'results_at' => $now]);
+        $critical = $lab($this->test_doctor->ID, $visit, ['status' => 'verified', 'results_at' => $now, 'is_abnormal' => 1, 'is_critical' => 1]);
+        $lab($this->test_doctor->ID, $visit, ['status' => 'completed', 'results_at' => date('Y-m-d H:i:s', strtotime($now) - 30 * DAY_IN_SECONDS)]);
+        $lab($other->ID, $other_visit, ['status' => 'completed', 'results_at' => $now, 'is_critical' => 1]);
+        Appointment::create([
+            'patient_id' => $this->test_patient->ID, 'doctor_id' => $other->ID,
+            'appointment_date' => date('Y-m-d', strtotime('+1 day')), 'appointment_time' => '09:00:00', 'status' => 'confirmed',
+        ]);
+
+        wp_set_current_user($this->test_users['doctor']);
+        $data = $this->server->dispatch(new WP_REST_Request('GET', "/{$this->namespace}/dashboard"))->get_data();
+        $summary = $data['summary'];
+
+        $this->assertSame(3, $summary['visitations_count']);
+        $this->assertSame(4, $summary['lab_requests']['total'], '1 from setUp + 3 here, not the other doctor\'s');
+        $this->assertSame(1, $summary['lab_requests']['outstanding']);
+        $this->assertSame(2, $summary['recent_results']['count'], 'the 30-day-old result is not recent');
+        $this->assertSame(1, $summary['recent_results']['critical']);
+        $this->assertSame([$critical, $normal], array_column($summary['recent_results']['items'], 'ID'));
+        $this->assertSame('Test Patient', $summary['recent_results']['items'][0]['patient_name']);
+        $this->assertSame(2, $summary['upcoming_appointments_count']);
+        foreach ($data['upcoming_appointments'] as $appointment) {
+            $this->assertEquals($this->test_doctor->ID, $appointment->doctor_id);
+        }
+    }
+
+    /**
      * Test getting dashboard data as a doctor
      */
     public function testGetDashboardAsDoctor()

@@ -145,7 +145,10 @@ class DashboardController extends WP_REST_Controller
             'doctor_id' => (int) $doctor->ID,
             'todays_appointments' => $this->models_to_array($todays_appointments),
             'pending_reports' => $this->models_to_array($pending_reports),
-            'total_patients_today' => count($todays_appointments)
+            'total_patients_today' => count($todays_appointments),
+            'summary' => DashboardService::getDoctorSummary($doctor->ID),
+            // Their own upcoming appointments (they may only open their own)
+            'upcoming_appointments' => DashboardService::getUpcomingAppointments(5, (int) $doctor->ID),
         ], 200);
     }
 

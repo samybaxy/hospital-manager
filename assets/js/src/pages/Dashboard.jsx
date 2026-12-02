@@ -4,6 +4,7 @@ import Button from '../components/Button';
 import { Link } from 'react-router-dom';
 import { api } from '../services/apiService';
 import { useUserAccess } from '../hooks/useUserAccess';
+import DoctorLabPanel from '../components/DoctorLabPanel';
 
 const EMPTY_INVENTORY = {
   total_items: 0,
@@ -19,6 +20,7 @@ const Dashboard = () => {
     role,
     error: accessError,
     isPatient, 
+    isDoctor,
     hasAccess, 
     canCreatePatients, 
     canEditPatients, 
@@ -49,6 +51,14 @@ const Dashboard = () => {
   const cardsContainerRef = useRef(null);
   
   const patientView = isPatient();
+  const doctorView = isDoctor();
+  const [doctorSummary, setDoctorSummary] = useState(null);
+  // Why "Book Appointment" is greyed out, in words that fit the user's role
+  const schedulingBlockedReason = doctorView
+    ? 'Appointments are booked at the front desk'
+    : role === 'administrator'
+      ? 'Appointment scheduling is disabled for administrators'
+      : 'Appointment scheduling is not available for your role';
 
   useEffect(() => {
     // Wait for the role, so patients never ask for the staff figures.
@@ -75,6 +85,21 @@ const Dashboard = () => {
             visitations: (data.recent_visitations || []).length,
             pending_labs: (data.pending_lab_tests || []).length,
           }));
+          setUpcomingAppointments(data.upcoming_appointments || []);
+          return;
+        }
+
+        // Doctors: their own visits, lab requests and appointments, plus results to review
+        if (doctorView) {
+          const [statsResponse, doctorResponse] = await Promise.all([api.get('/dashboard/stats'), api.get('/dashboard')]);
+          const data = doctorResponse.data || {};
+          const summary = data.summary || null;
+          setStats((prev) => ({
+            ...prev,
+            patients: (statsResponse.data || {}).patients_count || 0,
+            appointments: summary ? summary.upcoming_appointments_count : 0,
+          }));
+          setDoctorSummary(summary);
           setUpcomingAppointments(data.upcoming_appointments || []);
           return;
         }
@@ -107,7 +132,7 @@ const Dashboard = () => {
     };
 
     fetchDashboardData();
-  }, [role, patientView, accessError]);
+  }, [role, patientView, doctorView, accessError]);
 
   // Monitor container width to determine stacking
   useEffect(() => {
@@ -184,6 +209,32 @@ const Dashboard = () => {
                   <span className="text-xs sm:text-sm text-gray-500 truncate">Pending lab tests</span>
                 </div>
               </div>
+              ) : doctorView ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+                <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
+                  <span className="block text-xl sm:text-2xl font-bold truncate">{stats.patients}</span>
+                  <span className="text-xs sm:text-sm text-gray-500 truncate">Patients</span>
+                </div>
+                <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
+                  <span className="block text-xl sm:text-2xl font-bold truncate">{stats.appointments}</span>
+                  <span className="block text-xs sm:text-sm text-gray-500 truncate">My appointments</span>
+                  <span className="block text-xs text-gray-400 truncate">upcoming</span>
+                </div>
+                <Link to="/visitations" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
+                  <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.visitations_count : 0}</span>
+                  <span className="block text-xs sm:text-sm text-gray-500 truncate">My visitations</span>
+                  {doctorSummary && (
+                    <span className="block text-xs text-gray-400 truncate">{doctorSummary.visitations_this_month} this month</span>
+                  )}
+                </Link>
+                <Link to="/lab-investigations" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
+                  <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.lab_requests.total : 0}</span>
+                  <span className="block text-xs sm:text-sm text-gray-500 truncate">Lab requests sent</span>
+                  {doctorSummary && (
+                    <span className="block text-xs text-gray-400 truncate">{doctorSummary.lab_requests.outstanding} awaiting results</span>
+                  )}
+                </Link>
+              </div>
               ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
                 <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
@@ -208,8 +259,21 @@ const Dashboard = () => {
           )}
           
           <div className="mt-6 flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4">
-            {/* Add New Patient Button - Only show if user can create patients */}
-            {canCreatePatients() && (
+            {/* Add New Patient: doctors don't register patients from their dashboard */}
+            {doctorView ? (
+              <div className="flex-1 sm:flex-none">
+                <Button
+                  variant="primary"
+                  disabled
+                  aria-disabled="true"
+                  title="Patients are registered at the front desk"
+                  className="w-full sm:w-auto text-sm sm:text-base px-3 py-2 sm:px-4 sm:py-2"
+                >
+                  Add New Patient
+                </Button>
+                <p className="mt-1 text-xs text-gray-500 text-center sm:text-left">Patients are registered at the front desk</p>
+              </div>
+            ) : canCreatePatients() && (
               <div className="relative group flex-1 sm:flex-none">
                 <Link to="/patients/new" className="flex-1 sm:flex-none">
                   <Button variant="primary" className="w-full sm:w-auto text-sm sm:text-base px-3 py-2 sm:px-4 sm:py-2">
@@ -288,12 +352,12 @@ const Dashboard = () => {
                     <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 mr-1 text-red-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 0h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                     </svg>
-                    {isPatient() ? 'Patient access only' : 'Admin override: Appointment scheduling disabled'}
+                    {isPatient() ? 'Patient access only' : schedulingBlockedReason}
                   </div>
                   <div className="absolute top-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-t-gray-900"></div>
                 </div>
                 <p className="[@media(hover:hover)]:hidden mt-1 text-xs text-gray-500 text-center">
-                  {isPatient() ? 'Patient access only' : 'Appointment scheduling is disabled for administrators'}
+                  {isPatient() ? 'Patient access only' : schedulingBlockedReason}
                 </p>
               </div>
             )}
@@ -412,11 +476,11 @@ const Dashboard = () => {
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 mr-1 text-red-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 0h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                         </svg>
-                        Admin override: Appointment scheduling disabled
+                        {schedulingBlockedReason}
                       </div>
                       <div className="absolute top-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-t-gray-900"></div>
                     </div>
-                    <p className="[@media(hover:hover)]:hidden mt-1 text-xs text-gray-500 text-center">Appointment scheduling is disabled for administrators</p>
+                    <p className="[@media(hover:hover)]:hidden mt-1 text-xs text-gray-500 text-center">{schedulingBlockedReason}</p>
                   </div>
                 )}
               </div>
@@ -424,6 +488,9 @@ const Dashboard = () => {
             </div>
           </Card>
           
+          {doctorView ? (
+            <DoctorLabPanel summary={doctorSummary} loading={loading} />
+          ) : (
           <Card title="Hospital Resources">
             <div className="space-y-4" ref={resourcesRef}>
               {/* Inventory Summary */}
@@ -524,6 +591,7 @@ const Dashboard = () => {
               </div>
             </div>
           </Card>
+          )}
         </div>
       </div>
     </div>

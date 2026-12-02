@@ -30,6 +30,84 @@ class DashboardService extends BaseService
     }
 
     /**
+     * A doctor's own figures for their dashboard: their visits, the lab requests they
+     * sent, their appointments, and lab results that came back recently (most
+     * serious first) so nothing abnormal goes unseen.
+     *
+     * @param int $doctor_id hm_doctors.ID (not the WordPress user ID)
+     * @param int $days how far back "recent results" go
+     */
+    public static function getDoctorSummary($doctor_id, $days = 7)
+    {
+        global $wpdb;
+        $doctor_id = (int) $doctor_id;
+        $labs = $wpdb->prefix . 'hm_lab_investigations';
+        $since = gmdate('Y-m-d H:i:s', current_time('timestamp') - $days * DAY_IN_SECONDS);
+
+        $lab_counts = $wpdb->get_row($wpdb->prepare(
+            "SELECT COUNT(*) AS total,
+                    SUM(status IN ('requested','sample_collected','in_progress')) AS outstanding,
+                    SUM(status IN ('completed','verified')) AS resulted,
+                    SUM(status IN ('completed','verified') AND COALESCE(results_at, updated_at) >= %s) AS recent,
+                    SUM(status IN ('completed','verified') AND COALESCE(results_at, updated_at) >= %s AND (is_abnormal = 1 OR is_critical = 1)) AS recent_abnormal,
+                    SUM(status IN ('completed','verified') AND COALESCE(results_at, updated_at) >= %s AND is_critical = 1) AS recent_critical
+             FROM {$labs} WHERE doctor_id = %d",
+            $since, $since, $since, $doctor_id
+        ), ARRAY_A) ?: [];
+
+        $recent_results = $wpdb->get_results($wpdb->prepare(
+            "SELECT l.ID, l.patient_id, l.test_type, l.status, l.priority, l.is_abnormal, l.is_critical,
+                    COALESCE(l.results_at, l.updated_at) AS results_at,
+                    CONCAT(p.first_name, ' ', p.last_name) AS patient_name
+             FROM {$labs} l
+             LEFT JOIN {$wpdb->prefix}hm_patients p ON p.ID = l.patient_id
+             WHERE l.doctor_id = %d AND l.status IN ('completed','verified')
+               AND COALESCE(l.results_at, l.updated_at) >= %s
+             ORDER BY l.is_critical DESC, l.is_abnormal DESC, COALESCE(l.results_at, l.updated_at) DESC
+             LIMIT 6",
+            $doctor_id, $since
+        ), ARRAY_A) ?: [];
+
+        $visits = $wpdb->get_row($wpdb->prepare(
+            "SELECT COUNT(*) AS total,
+                    SUM(date >= %s) AS this_month,
+                    COUNT(DISTINCT patient_id) AS patients
+             FROM {$wpdb->prefix}hm_visitations WHERE doctor_id = %d",
+            current_time('Y-m-01'), $doctor_id
+        ), ARRAY_A) ?: [];
+
+        $appointments = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}hm_appointments
+             WHERE doctor_id = %d AND appointment_date >= %s AND status NOT IN ('cancelled','completed','no_show')",
+            $doctor_id, current_time('Y-m-d')
+        ));
+
+        return [
+            'visitations_count' => (int) ($visits['total'] ?? 0),
+            'visitations_this_month' => (int) ($visits['this_month'] ?? 0),
+            'patients_seen' => (int) ($visits['patients'] ?? 0),
+            'upcoming_appointments_count' => $appointments,
+            'lab_requests' => [
+                'total' => (int) ($lab_counts['total'] ?? 0),
+                'outstanding' => (int) ($lab_counts['outstanding'] ?? 0),
+                'resulted' => (int) ($lab_counts['resulted'] ?? 0),
+            ],
+            'recent_results' => [
+                'days' => (int) $days,
+                'count' => (int) ($lab_counts['recent'] ?? 0),
+                'abnormal' => (int) ($lab_counts['recent_abnormal'] ?? 0),
+                'critical' => (int) ($lab_counts['recent_critical'] ?? 0),
+                'items' => array_map(function ($row) {
+                    $row['ID'] = (int) $row['ID'];
+                    $row['is_abnormal'] = (bool) $row['is_abnormal'];
+                    $row['is_critical'] = (bool) $row['is_critical'];
+                    return $row;
+                }, $recent_results),
+            ],
+        ];
+    }
+
+    /**
      * Get total number of patients
      * 
      * @return int Number of patients
@@ -179,9 +257,10 @@ class DashboardService extends BaseService
      * Get upcoming appointments with patient and doctor details
      * 
      * @param int $limit Number of appointments to return
+     * @param int|null $doctor_id only this doctor's (hm_doctors.ID), not yet cancelled or done
      * @return array Upcoming appointments
      */
-    public static function getUpcomingAppointments($limit = 5)
+    public static function getUpcomingAppointments($limit = 5, $doctor_id = null)
     {
         global $wpdb;
         
@@ -199,7 +278,7 @@ class DashboardService extends BaseService
                 FROM {$wpdb->prefix}hm_appointments a
                 LEFT JOIN {$wpdb->prefix}hm_patients p ON a.patient_id = p.ID
                 LEFT JOIN {$wpdb->prefix}hm_doctors d ON a.doctor_id = d.ID
-                WHERE a.appointment_date >= CURDATE()
+                WHERE a.appointment_date >= CURDATE()" . ($doctor_id ? $wpdb->prepare(" AND a.doctor_id = %d AND a.status NOT IN ('cancelled','completed','no_show')", $doctor_id) : '') . "
                 ORDER BY a.appointment_date ASC, a.appointment_time ASC
                 LIMIT %d",
                 $limit
