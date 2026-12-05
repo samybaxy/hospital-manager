@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import StatusMessage from '../../components/StatusMessage';
@@ -13,10 +13,12 @@ import { useUserAccess } from '../../hooks/useUserAccess';
 const Appointments = () => {
   const { user, loading: authLoading } = useAuth();
   const { role } = useUserAccess();
+  const location = useLocation();
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [filterStatus, setFilterStatus] = useState('all');
+  // ?status=completed (the doctor's "My consultations" tile) opens the list pre-filtered
+  const [filterStatus, setFilterStatus] = useState(() => new URLSearchParams(location.search).get('status') || 'all');
   const [sortBy, setSortBy] = useState('date');
   const [sortDirection, setSortDirection] = useState('desc');
   const [searchTerm, setSearchTerm] = useState('');
@@ -242,10 +244,20 @@ const Appointments = () => {
       id: 'patient',
       header: 'Patient',
       accessorKey: 'patient_name',
-      cell: ({ getValue }) => (
+      cell: ({ getValue, row }) => (
+        role === 'doctor' && row.original.patient_id ? (
+          <Link
+            to={`/patients/${row.original.patient_id}?tab=medical`}
+            state={{ fromAppointment: { ID: row.original.ID, date: row.original.appointment_date, time: row.original.appointment_time, reason: row.original.reason, status: row.original.status, returnPath: `/appointments${location.search}` } }}
+            className="text-sm font-medium text-blue-700 hover:underline truncate block"
+          >
+            {getValue() || 'Unknown Patient'}
+          </Link>
+        ) : (
         <div className="text-sm font-medium text-gray-900 truncate">
           {getValue() || 'Unknown Patient'}
         </div>
+        )
       ),
       meta: { hideOnMobile: false, hideOnTablet: false },
       size: 150,
@@ -625,9 +637,11 @@ const hasValidAppointmentData = () => {
       <div className="bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg p-4 md:p-6 text-white md:mx-0">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between">
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold">Appointments</h1>
+            <h1 className="text-2xl md:text-3xl font-bold">{role === 'doctor' && filterStatus === 'completed' ? 'My Consultations' : 'Appointments'}</h1>
             <p className="text-blue-100 mt-2">
-              Manage patient appointments and scheduling
+              {role === 'doctor' && filterStatus === 'completed'
+                ? 'Patients you have seen: your completed appointments. Open a patient to review their history and lab reports.'
+                : 'Manage patient appointments and scheduling'}
             </p>
           </div>
           <div className="relative group">

@@ -255,6 +255,7 @@ const ViewVisitDetails = () => {
               View Patient Profile
             </Button>
             
+            {hasAccess('doctors') && (
             <Button
               variant="secondary"
               className="w-full"
@@ -262,6 +263,7 @@ const ViewVisitDetails = () => {
             >
               View Doctor Profile
             </Button>
+            )}
             
             {visit.appointment_id && (
               <Button

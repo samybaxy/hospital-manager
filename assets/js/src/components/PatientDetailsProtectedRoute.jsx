@@ -36,7 +36,9 @@ const PatientDetailsProtectedRoute = ({ children }) => {
     content = <Navigate to="/login" state={{ from: location }} replace />;
   } else {
     // Check access permissions
-    const hasStaffAccess = hasAccess('patients');
+    // patient_details: doctors may open one patient's page (the API allows only
+    // patients booked with them) without having the patient list
+    const hasStaffAccess = hasAccess('patients') || hasAccess('patient_details');
     const isPatientUser = isPatient();
     
     // Allow access if:

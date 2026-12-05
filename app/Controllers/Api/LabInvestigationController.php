@@ -306,6 +306,12 @@ class LabInvestigationController extends BaseController
                 $filters['patient_id'] = $own;
             }
 
+            // Doctors see their own requests and their scheduled patients' labs only
+            $scope = AccessPolicy::readScopeDoctorId(wp_get_current_user(), 'view_lab_investigations');
+            if ($scope !== null) {
+                $filters['scope_doctor_id'] = $scope;
+            }
+
             $filters = array_filter($filters, function ($value) {
                 return $value !== null && $value !== '';
             });

@@ -63,6 +63,12 @@ class LabInvestigationService extends BaseService
             }
         }
 
+        // Doctors: their own requests and those for patients in their appointment schedule
+        if (!empty($filters['scope_doctor_id'])) {
+            $where[] = '(l.doctor_id = %d OR l.patient_id IN (' . AccessPolicy::doctorPatientsSql((int) $filters['scope_doctor_id']) . '))';
+            $values[] = (int) $filters['scope_doctor_id'];
+        }
+
         $status = $filters['status'] ?? '';
         if ($status === 'outstanding') {
             $where[] = "l.status IN ('requested', 'sample_collected', 'in_progress')";

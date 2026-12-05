@@ -296,7 +296,8 @@ class AppointmentController extends BaseController
                 $patient_id,
                 $doctor_id,
                 $date,
-                $time
+                $time,
+                (bool) $requested_patient_id // staff booked on the patient's behalf
             );
             
             return new WP_REST_Response([

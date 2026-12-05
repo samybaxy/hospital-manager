@@ -557,7 +557,7 @@ const Visitations = () => {
               }
             </p>
           </div>
-          {hasAccess('add_visitation') && (
+          {hasAccess('add_visitation') && hasAccess('patients') && ( /* new visits start from a patient; doctors add them from a booked patient's page */
             <Button 
               variant="secondary" 
               className="mt-4 md:mt-0 bg-white hover:bg-gray-100 text-blue-700 px-2 py-1.5 sm:px-4 sm:py-2 text-sm sm:text-base"
@@ -783,7 +783,7 @@ const Visitations = () => {
                 'No visits match your search criteria. Try a different search term.' : 
                 'There are no visit records in the system yet.'}
             </p>
-            {hasAccess('add_visitation') && (
+            {hasAccess('add_visitation') && hasAccess('patients') && ( /* new visits start from a patient; doctors add them from a booked patient's page */
               <Button
                 variant="primary"
                 className="mt-4 inline-flex items-center px-3 py-2 sm:px-4 sm:py-2 border border-transparent text-sm font-medium rounded-md text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500"

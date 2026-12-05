@@ -90,7 +90,8 @@ const LabInvestigations = () => {
   const [datePreset, setDatePreset] = useState('any');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
-  const [mineOnly, setMineOnly] = useState(false);
+  // ?mine=1 (from the doctor's dashboard) opens the list on the doctor's own requests
+  const [mineOnly, setMineOnly] = useState(() => new URLSearchParams(location.search).get('mine') === '1');
 
   const [selectedInvestigation, setSelectedInvestigation] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -157,13 +158,14 @@ const LabInvestigations = () => {
   // ?action=add&visitation_id=… (from a visit) and ?view=ID (from a notification)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    if (params.get('mine') === '1') setMineOnly(true);
     if (params.get('action') === 'add' && params.get('visitation_id')) {
       setVisitationId(params.get('visitation_id'));
       setShowAddModal(true);
       navigate('/lab-investigations', { replace: true });
     } else if (params.get('view')) {
       const id = params.get('view');
-      navigate('/lab-investigations', { replace: true });
+      navigate(params.get('mine') === '1' ? '/lab-investigations?mine=1' : '/lab-investigations', { replace: true });
       laboratoryService.getInvestigation(id)
         .then((lab) => lab && openModal(lab, 'view'))
         .catch(() => showStatusMessage('That lab request could not be opened. It may have been removed.', 'error'));
@@ -358,10 +360,12 @@ const LabInvestigations = () => {
   return (
     <div className="space-y-6">
       <div className="bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg p-4 md:p-6 text-white mobile-header-margin md:mx-0">
-        <h1 className="text-2xl md:text-3xl font-bold">Laboratory</h1>
+        <h1 className="text-2xl md:text-3xl font-bold">{mineOnly && ownRequestsOnly ? 'My Lab Requests' : 'Laboratory'}</h1>
         <p className="text-blue-100 mt-2">
           {userIsPatient
             ? 'Your laboratory tests and results'
+            : mineOnly && ownRequestsOnly
+              ? 'Lab tests you have requested, and their results'
             : isLab
               ? 'Requests from doctors, most urgent first. Update each one as you work on it and enter results when ready.'
               : 'Lab tests you and your colleagues have requested, and their results'}

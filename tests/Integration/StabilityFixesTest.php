@@ -177,6 +177,49 @@ class StabilityFixesTest extends TestCase
         $this->assertSame(201, $this->as($this->nurse, 'POST', '/appointments', $base)->get_status());
     }
 
+    /**
+     * The OPD (hospital staff) books registered patients with a doctor; the doctor is
+     * notified. Doctors can't book: that would put any patient into their schedule.
+     */
+    public function test_opd_books_patients_and_the_doctor_is_notified()
+    {
+        $staff = $this->createUserWithRole('hospital_staff');
+        $base = ['patient_id' => $this->other_patient->ID, 'doctor_id' => $this->doctor->ID,
+                 'appointment_date' => date('Y-m-d', strtotime('+4 days')), 'appointment_time' => '10:30', 'reason' => 'Fever'];
+
+        $this->assertSame(403, $this->as($this->doctor_user, 'POST', '/appointments', $base)->get_status());
+
+        $response = $this->as($staff, 'POST', '/appointments', $base);
+        $this->assertSame(201, $response->get_status(), wp_json_encode($response->get_data()));
+
+        global $wpdb;
+        $message = $wpdb->get_var($wpdb->prepare(
+            "SELECT message FROM {$wpdb->prefix}hm_notifications WHERE user_id = %d ORDER BY ID DESC LIMIT 1",
+            $this->doctor_user
+        ));
+        $this->assertStringContainsString('Chidi Nwosu has been booked to see you', (string) $message);
+        $this->assertStringContainsString('OPD', (string) $message);
+
+        // The OPD dashboard: today's queue with names, doctors' loads (least busy first)
+        $this->createTestAppointment($this->other_patient->ID, $this->doctor->ID, ['appointment_date' => current_time('Y-m-d'), 'appointment_time' => '09:00:00', 'status' => 'confirmed']);
+        $this->assertSame(403, $this->as($this->doctor_user, 'GET', '/dashboard/opd')->get_status());
+        $opd = $this->as($staff, 'GET', '/dashboard/opd')->get_data();
+        $this->assertSame(1, $opd['counts']['total']);
+        $this->assertSame(1, $opd['counts']['waiting']);
+        $this->assertSame('Chidi Nwosu', $opd['queue'][0]['patient_name']);
+        $this->assertSame('Ada Okafor', $opd['queue'][0]['doctor_name']);
+        $loads = array_column($opd['doctors'], 'today_count', 'name');
+        $this->assertSame(1, $loads['Ada Okafor']);
+        $this->assertSame(0, $loads['Emeka Obi']);
+        $this->assertSame('Emeka Obi', $opd['doctors'][0]['name'], 'least busy doctor first');
+
+        // The app shows the OPD to hospital staff and the Book button to booking roles only
+        $flags = \HospitalManager\Services\AccessPolicy::accessFlags(get_user_by('id', $staff));
+        $this->assertTrue($flags['opd_dashboard']);
+        $this->assertTrue($flags['book_appointments']);
+        $this->assertFalse(\HospitalManager\Services\AccessPolicy::accessFlags(get_user_by('id', $this->doctor_user))['book_appointments']);
+    }
+
     public function test_a_just_booked_slot_is_not_offered_again()
     {
         $date = date('Y-m-d', strtotime('+5 days'));

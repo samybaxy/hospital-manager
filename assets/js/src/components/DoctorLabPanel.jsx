@@ -58,7 +58,7 @@ const DoctorLabPanel = ({ summary, loading }) => {
                 return (
                   <li key={item.ID}>
                     <Link
-                      to={`/lab-investigations?view=${item.ID}`}
+                      to={`/lab-investigations?mine=1&view=${item.ID}`}
                       className="flex items-center justify-between gap-3 py-3 min-h-11 hover:bg-gray-50 rounded"
                     >
                       <div className="min-w-0">
@@ -77,11 +77,11 @@ const DoctorLabPanel = ({ summary, loading }) => {
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <Link to="/lab-investigations">
+            <Link to="/lab-investigations?mine=1">
               <Button variant="outline" className="w-full text-sm justify-center min-h-11">All my lab requests</Button>
             </Link>
-            <Link to="/visitations">
-              <Button variant="secondary" className="w-full text-sm justify-center min-h-11">My visitations</Button>
+            <Link to="/appointments?status=completed">
+              <Button variant="secondary" className="w-full text-sm justify-center min-h-11">My consultations</Button>
             </Link>
           </div>
         </div>

@@ -398,7 +398,7 @@ class Appointment extends BaseModel
      * @param string $time Appointment time
      * @return bool True if notification created successfully, false otherwise
      */
-    public static function createAppointmentNotification($appointment_id, $patient_id, $doctor_id, $date, $time)
+    public static function createAppointmentNotification($appointment_id, $patient_id, $doctor_id, $date, $time, $booked_by_staff = false)
     {
         try {
             global $wpdb;
@@ -434,7 +434,9 @@ class Appointment extends BaseModel
                 // Create notification title and message
                 $notification_title = 'New Appointment';
                 $notification_message = sprintf(
-                    '%s has booked an appointment with you on %s at %s.',
+                    $booked_by_staff
+                        ? '%s has been booked to see you on %s at %s (booked at the OPD).'
+                        : '%s has booked an appointment with you on %s at %s.',
                     $patient_name,
                     date('F j, Y', strtotime($date)),
                     date('g:i A', strtotime($time))

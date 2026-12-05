@@ -77,6 +77,14 @@ class VisitationService extends BaseService
                 \HospitalManager\Helpers\DebugLog::line('VisitationService::getVisitations - Role restriction: patient can only see own visitations');
             }
             
+            // Doctors: visits of patients in their appointment schedule (and their own visits)
+            $scope = AccessPolicy::readScopeDoctorId($user, 'view_patient_records');
+            if ($scope !== null) {
+                $in = " AND v.patient_id IN (" . AccessPolicy::doctorPatientsSql($scope) . ")";
+                $query .= $in;
+                $countQuery .= $in;
+            }
+
             if (!empty($params['doctor_id'])) {
                 $query .= " AND v.doctor_id = %d";
                 $countQuery .= " AND v.doctor_id = %d";

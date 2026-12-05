@@ -157,6 +157,17 @@ const Patients = () => {
                 <span>Edit</span>
               </Link>
             )}
+            {hasAccess('book_appointments') && (
+              <Link
+                to={`/appointments/new?patient_id=${patientId}`}
+                className="inline-flex items-center px-2.5 py-1.5 border border-purple-300 text-xs font-medium rounded text-purple-700 bg-purple-50 hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                <span>Book</span>
+              </Link>
+            )}
             {hasAccess('add_visitation') && (
               <Link 
                 to={`/visitations/new/${patientId}`} 
@@ -172,9 +183,9 @@ const Patients = () => {
         );
       },
       meta: { hideOnMobile: false, hideOnTablet: false, headerAlign: 'text-center' },
-      size: 150,
+      size: 230,
     },
-  ], [currentPage, perPage]);
+  ], [currentPage, perPage, hasAccess]);
 
   const fetchPatients = useCallback(async () => {
     try {

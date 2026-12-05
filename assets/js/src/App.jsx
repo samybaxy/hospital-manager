@@ -22,6 +22,7 @@ import DoctorDetails from './pages/doctors/DoctorDetails';
 import Appointments from './pages/appointments/Appointments';
 import AppointmentView from './pages/appointments/AppointmentView';
 import BookAppointment from './pages/appointments/BookAppointment';
+import OpdBookAppointment from './pages/appointments/OpdBookAppointment';
 import Inventory from './pages/Inventory';
 import NotFound from './pages/NotFound';
 import Login from './pages/Login';
@@ -132,6 +133,12 @@ const AppRoutes = () => {
         <Route path="/appointments/book/:doctorId" element={
           <ProtectedRoute routeName="appointments">
             <BookAppointment />
+          </ProtectedRoute>
+        } />
+        {/* OPD: the front desk books a registered patient with a doctor */}
+        <Route path="/appointments/new" element={
+          <ProtectedRoute routeName="book_appointments">
+            <OpdBookAppointment />
           </ProtectedRoute>
         } />
         <Route path="/appointments/:appointmentId" element={

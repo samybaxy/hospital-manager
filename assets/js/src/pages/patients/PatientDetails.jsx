@@ -4,6 +4,7 @@ import Card from '../../components/Card';
 import Button from '../../components/Button';
 import { api } from '../../services/apiService';
 import { useUserAccess } from '../../hooks/useUserAccess';
+import PatientLabReports from '../../components/PatientLabReports';
 
 // CSS utility for line clamping
 const lineClampStyle = {
@@ -29,13 +30,25 @@ const PatientDetails = () => {
   // Check if we came from a doctor's page or visitation page
   const fromDoctor = location.state?.fromDoctor || null;
   const fromVisitation = location.state?.fromVisitation || null;
+  // Opened from an appointment (the doctor's dashboard or their consultations list)
+  const fromAppointment = location.state?.fromAppointment || null;
   // Edit/Delete follow GET /access, derived from the API's AccessPolicy (patients
   // viewing their own record used to see both buttons).
   const { hasAccess } = useUserAccess();
+  // Without the patient list (doctors), "back" goes where they came from
+  const fallbackBack = fromAppointment
+    ? { to: fromAppointment.returnPath || '/', label: fromAppointment.returnPath ? 'Back to Consultations' : 'Back to Dashboard' }
+    : hasAccess('patients')
+      ? { to: '/patients', label: 'Back to Patients' }
+      : { to: '/', label: 'Back to Dashboard' };
   const [patient, setPatient] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('profile');
+  // ?tab=medical | labs opens that tab (links from appointments use it)
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = new URLSearchParams(location.search).get('tab');
+    return ['profile', 'medical', 'labs'].includes(tab) ? tab : 'profile';
+  });
   const [visitations, setVisitations] = useState([]);
   const [visitionsLoading, setVisitationsLoading] = useState(false);
   const [expandedHistory, setExpandedHistory] = useState({});
@@ -202,8 +215,8 @@ const PatientDetails = () => {
                 <Button variant="secondary">{fromVisitation.returnLabel || 'Return to Visit Details'}</Button>
               </Link>
             ) : (
-              <Link to="/patients">
-                <Button variant="secondary">Return to Patients</Button>
+              <Link to={fallbackBack.to}>
+                <Button variant="secondary">{fallbackBack.label}</Button>
               </Link>
             )}
           </div>
@@ -229,8 +242,8 @@ const PatientDetails = () => {
                 <Button variant="secondary">{fromVisitation.returnLabel || 'Return to Visit Details'}</Button>
               </Link>
             ) : (
-              <Link to="/patients">
-                <Button variant="secondary">Return to Patients</Button>
+              <Link to={fallbackBack.to}>
+                <Button variant="secondary">{fallbackBack.label}</Button>
               </Link>
             )}
           </div>
@@ -252,12 +265,19 @@ const PatientDetails = () => {
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Patient Details</h1>
+          <h1 className="text-2xl font-bold">
+            {[patient.first_name, patient.last_name].filter(Boolean).join(' ') || 'Patient Details'}
+          </h1>
           <p className="text-gray-600">
-            Patient patientId: {patient.ID || '-'}
+            Patient #{patient.ID || '-'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 mt-3 md:mt-0">
+          {hasAccess('add_visitation') && (
+          <Link to={`/visitations/new/${patientId}`}>
+            <Button variant="primary">Record Consultation</Button>
+          </Link>
+          )}
           {hasAccess('edit_patients') && (
           <Link to={`/patients/${patientId}/edit`}>
             <Button variant="primary">
@@ -278,6 +298,16 @@ const PatientDetails = () => {
           )}
         </div>
       </div>
+
+      {fromAppointment && (
+        <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          <span className="font-semibold">Appointment:</span>{' '}
+          {fromAppointment.date}
+          {fromAppointment.time && ` at ${new Date(`2000-01-01T${fromAppointment.time}`).toLocaleTimeString('en-US', { hour: 'numeric', minute: 'numeric', hour12: true })}`}
+          {fromAppointment.status && ` · ${fromAppointment.status}`}
+          {fromAppointment.reason && <span className="block mt-1 break-words">Reason: {fromAppointment.reason}</span>}
+        </div>
+      )}
 
       {/* Tabs Navigation */}
       <div className="border-b border-gray-200">
@@ -301,6 +331,16 @@ const PatientDetails = () => {
             onClick={() => setActiveTab('medical')}
           >
             Medical History
+          </button>
+          <button
+            className={`shrink-0 min-h-11 py-2 px-4 border-b-2 font-medium text-sm whitespace-nowrap ${
+              activeTab === 'labs'
+                ? 'border-blue-500 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+            onClick={() => setActiveTab('labs')}
+          >
+            Lab Reports
           </button>
         </nav>
       </div>
@@ -486,7 +526,7 @@ const PatientDetails = () => {
             {/* Five columns don't fit a phone: the table scrolls sideways inside its card */}
             <p className="sm:hidden px-4 pb-2 text-xs text-gray-500">Swipe the table sideways to see all columns →</p>
             <div className="overflow-x-auto">
-              <table className="min-w-[640px] w-full divide-y divide-gray-200">
+              <table className="min-w-[720px] w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
                     <th scope="col" className="sticky left-0 z-10 bg-gray-50 px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
@@ -494,6 +534,7 @@ const PatientDetails = () => {
                     <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Diagnosis</th>
                     <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Treatment</th>
                     <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Medical History</th>
+                    <th scope="col" className="px-4 py-3"><span className="sr-only">Review</span></th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
@@ -521,6 +562,11 @@ const PatientDetails = () => {
                           '-'
                         )}
                       </td>
+                      <td className="px-4 py-3 text-sm whitespace-nowrap">
+                        <Link to={`/visitations/${visit.ID}`} className="inline-flex items-center min-h-11 sm:min-h-0 text-blue-600 hover:text-blue-800 font-medium">
+                          Review
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -528,6 +574,13 @@ const PatientDetails = () => {
             </div>
             </>
           )}
+        </Card>
+      )}
+
+      {/* Lab Reports Tab */}
+      {activeTab === 'labs' && (
+        <Card title="Lab Reports">
+          <PatientLabReports patientId={patientId} />
         </Card>
       )}
 
@@ -551,12 +604,12 @@ const PatientDetails = () => {
             </Button>
           </Link>
         ) : (
-          <Link to="/patients">
+          <Link to={fallbackBack.to}>
             <Button variant="secondary">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
                 <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
               </svg>
-              Back to Patients
+              {fallbackBack.label}
             </Button>
           </Link>
         )}

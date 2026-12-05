@@ -33,6 +33,21 @@ class DashboardController extends WP_REST_Controller
                 'permission_callback' => [$this, 'check_stats_permissions'],
             ]
         ]);
+
+        // The outpatient department (OPD): today's bookings across doctors, doctors'
+        // loads for assigning patients, and recent registrations
+        register_rest_route('hospital-manager/v1', '/dashboard/opd', [
+            [
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => [$this, 'get_opd_dashboard'],
+                'permission_callback' => [$this, 'check_stats_permissions'],
+            ]
+        ]);
+    }
+
+    public function get_opd_dashboard()
+    {
+        return new WP_REST_Response(DashboardService::getOpdSummary(), 200);
     }
 
     public function check_permissions() 

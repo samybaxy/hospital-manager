@@ -62,7 +62,7 @@ const Notifications = () => {
   const markAsRead = async (ID) => {
     try {
       setActionError(null);
-      await api.post(`/notifications/${ID}/read`);
+      await api.post(`/notifications/${ID}/read`); window.dispatchEvent(new Event('hm:notifications-read'));
       markLocal([ID]);
     } catch (err) {
       setActionError('Failed to mark notification as read');
@@ -72,14 +72,14 @@ const Notifications = () => {
   const markAllAsRead = async () => {
     try {
       setActionError(null);
-      await api.post('/notifications/mark-all-read');
+      await api.post('/notifications/mark-all-read'); window.dispatchEvent(new Event('hm:notifications-read'));
       markLocal('all');
     } catch (err) {
       // Older servers lack the bulk route: mark the visible ones one by one.
       if (err.response && err.response.status === 404) {
         const unread = notifications.filter((n) => !isRead(n)).map((n) => n.ID);
         try {
-          await Promise.all(unread.map((id) => api.post(`/notifications/${id}/read`)));
+          await Promise.all(unread.map((id) => api.post(`/notifications/${id}/read`))); window.dispatchEvent(new Event('hm:notifications-read'));
           markLocal(unread);
           return;
         } catch (e) { /* fall through */ }

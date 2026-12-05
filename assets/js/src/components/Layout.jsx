@@ -3,6 +3,7 @@ import { Link, useLocation, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useUserAccess } from '../hooks/useUserAccess';
 import Sidebar from './Sidebar';
+import NotificationBell from './NotificationBell';
 
 // Separate loading component to avoid conditional hook calls
 const LoadingSpinner = ({ message = "Loading..." }) => (
@@ -255,17 +256,8 @@ const Layout = ({ children }) => {
 
               {/* User menu and notifications */}
               <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-                {/* Notifications */}
-                <Link
-                  to="/notifications"
-                  className="inline-flex items-center justify-center size-11 rounded-full text-primary-600 hover:text-primary-800 hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 relative transition-colors duration-200"
-                >
-                  <span className="sr-only">View notifications</span>
-                  <svg className="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                  </svg>
-                  <span className="absolute top-2 right-2 size-2 bg-red-500 rounded-full" aria-hidden="true"></span>
-                </Link>
+                {/* Notifications: live unread count, toast for new ones */}
+                <NotificationBell />
 
                 {/* User dropdown */}
                 <div className="relative flex-shrink-0" ref={userMenuRef}>

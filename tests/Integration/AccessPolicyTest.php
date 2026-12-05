@@ -155,10 +155,13 @@ class AccessPolicyTest extends TestCase
 
     public function test_who_can_look_patients_up()
     {
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'pharmacy_staff'] as $role) {
+        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff', 'pharmacy_staff'] as $role) {
             $this->assertAllowed($role, 'GET', '/patients');
             $this->assertAllowed($role, 'GET', "/patients/{$this->other_patient}");
         }
+        // Doctors don't browse or search patients (they open patients booked with them)
+        $this->assertDenied('doctor', 'GET', '/patients');
+        $this->assertDenied('doctor', 'GET', '/patients/search');
         // The lab sees what a lab request carries, not patient records
         foreach (['lab_tech', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'GET', '/patients');
@@ -182,10 +185,10 @@ class AccessPolicyTest extends TestCase
         $this->assertFalse(AccessPolicy::accessFlags(get_user_by('id', $this->users['doctor']))['create_patients']);
         $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']))['create_patients']);
 
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'] as $role) {
+        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff'] as $role) {
             $this->assertAllowed($role, 'PUT', "/patients/{$this->other_patient}", ['first_name' => 'Someone']);
         }
-        foreach (['lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['doctor', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/patients/{$this->other_patient}", ['first_name' => 'Changed']);
         }
 
@@ -369,23 +372,64 @@ class AccessPolicyTest extends TestCase
         }
     }
 
-    public function test_doctors_still_read_and_add_to_every_patients_history()
+    /**
+     * Doctors read the history (visits and lab reports) only of patients in their
+     * appointment schedule, plus patients they have already seen. They can't list
+     * patients, and the visit and lab lists leave everyone else out.
+     */
+    public function test_doctors_read_only_their_scheduled_patients_history()
     {
-        // A colleague's patient and visit
-        $colleague = $this->createTestDoctor(['first_name' => 'Colleague'])->ID;
-        $patient = $this->createTestPatient(['first_name' => 'Shared'])->ID;
-        $visit = $this->createTestVisitation(['patient_id' => $patient, 'doctor_id' => $colleague, 'diagnosis' => 'Colleague note'])->ID;
-
-        $this->assertAllowed('doctor', 'GET', "/patients/{$patient}");
-        $this->assertStringContainsString('Colleague note', $this->json($this->as('doctor', 'GET', "/visitations/{$visit}")));
-        $this->assertAllowed('doctor', 'GET', "/patients/{$patient}/visitations");
-
-        $body = ['patient_id' => $patient, 'date' => date('Y-m-d'), 'time' => '12:00:00', 'diagnosis' => 'Second opinion'];
-        $this->assertSame(201, $this->as('doctor', 'POST', '/visitations', $body)->get_status());
-
         global $wpdb;
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT doctor_id, diagnosis FROM {$wpdb->prefix}hm_visitations WHERE patient_id = %d ORDER BY ID", $patient), ARRAY_A);
-        $this->assertSame([[(string) $colleague, 'Colleague note'], [(string) $this->doctor, 'Second opinion']], array_map('array_values', $rows));
+        $colleague = $this->createTestDoctor(['first_name' => 'Colleague'])->ID;
+        $patient = $this->createTestPatient(['first_name' => 'Booked'])->ID;
+        $visit = $this->createTestVisitation(['patient_id' => $patient, 'doctor_id' => $colleague, 'diagnosis' => 'Colleague note'])->ID;
+        $lab = $this->createTestLabInvestigation(['patient_id' => $patient, 'doctor_id' => $colleague, 'visitation_id' => $visit])->ID;
+        $new_visit = ['patient_id' => $patient, 'date' => date('Y-m-d'), 'time' => '12:00:00', 'diagnosis' => 'Second opinion'];
+
+        $denied = function () use ($patient, $visit, $lab, $new_visit) {
+            $this->assertDenied('doctor', 'GET', "/patients/{$patient}");
+            $this->assertDenied('doctor', 'GET', "/patients/{$patient}/visitations");
+            $this->assertDenied('doctor', 'GET', "/visitations/{$visit}");
+            $this->assertDenied('doctor', 'GET', "/lab-investigations/{$lab}");
+            $this->assertDenied('doctor', 'GET', "/lab-investigations/{$lab}/history");
+            $this->assertDenied('doctor', 'POST', '/visitations', $new_visit);
+            $this->assertStringNotContainsString('Colleague note', $this->json($this->as('doctor', 'GET', '/visitations')));
+            $this->assertNotContains($lab, array_map('intval', array_column($this->as('doctor', 'GET', '/lab-investigations')->get_data()['data'], 'ID')));
+        };
+
+        // Not booked with this doctor
+        $denied();
+
+        // A cancelled booking doesn't count
+        $appointment = [
+            'patient_id' => $patient, 'doctor_id' => $this->doctor,
+            'appointment_date' => date('Y-m-d', strtotime('+1 day')), 'appointment_time' => '09:00:00', 'status' => 'cancelled',
+            'created_at' => current_time('mysql'), 'updated_at' => current_time('mysql'),
+        ];
+        $wpdb->insert("{$wpdb->prefix}hm_appointments", $appointment);
+        $denied();
+
+        // Booked: the whole history, from every doctor, is readable
+        $wpdb->insert("{$wpdb->prefix}hm_appointments", array_merge($appointment, ['status' => 'confirmed']));
+        $this->assertAllowed('doctor', 'GET', "/patients/{$patient}");
+        $this->assertStringContainsString('Colleague note', $this->json($this->as('doctor', 'GET', "/patients/{$patient}/visitations")));
+        $this->assertStringContainsString('Colleague note', $this->json($this->as('doctor', 'GET', "/visitations/{$visit}")));
+        $this->assertStringContainsString('Colleague note', $this->json($this->as('doctor', 'GET', '/visitations')));
+        $this->assertAllowed('doctor', 'GET', "/lab-investigations/{$lab}");
+        $this->assertContains($lab, array_map('intval', array_column($this->as('doctor', 'GET', '/lab-investigations')->get_data()['data'], 'ID')));
+        $this->assertSame(201, $this->as('doctor', 'POST', '/visitations', $new_visit)->get_status());
+
+        // Still read-only and no browsing
+        $this->assertDenied('doctor', 'PUT', "/patients/{$patient}", ['first_name' => 'Changed']);
+        $this->assertDenied('doctor', 'GET', '/patients');
+
+        // The app hides the Patients and Doctors menus but lets doctors open a patient's page
+        $flags = AccessPolicy::accessFlags(get_user_by('id', $this->users['doctor']));
+        $this->assertFalse($flags['patients']);
+        $this->assertFalse($flags['doctors']);
+        $this->assertTrue($flags['patient_details']);
+        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']))['patients']);
+        $this->assertArrayNotHasKey('doctors', AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse'])));
     }
 
     public function test_nurses_and_administrators_still_edit_any_visit()

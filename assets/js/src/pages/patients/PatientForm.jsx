@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import { api } from '../../services/apiService';
+import { useUserAccess } from '../../hooks/useUserAccess';
 
 // CSS for enhanced form styling
 const formStyles = {
@@ -22,6 +23,7 @@ const formStyles = {
 
 const PatientForm = ({ patient = {}, isEditing = false, cancelUrl = '/patients' }) => {
   const navigate = useNavigate();
+  const { hasAccess } = useUserAccess();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hmos, setHmos] = useState([]);
@@ -282,11 +284,14 @@ const PatientForm = ({ patient = {}, isEditing = false, cancelUrl = '/patients' 
         // Debug the response
         console.log('Create patient response:', response);
         
-        // Since the patient is successfully created but we don't have the ID in the response,
-        // we'll redirect to the patient list instead of attempting to extract an ID
         if (response && response.status === 201) {
-          console.log('Patient created successfully. Redirecting to patient list.');
-          navigate('/patients', { replace: true });
+          // The OPD books a new patient in with a doctor straight away
+          const created = (response.data && (response.data.data || response.data)) || {};
+          if (created.ID && hasAccess('book_appointments')) {
+            navigate(`/appointments/new?patient_id=${created.ID}&registered=1`, { replace: true });
+          } else {
+            navigate('/patients', { replace: true });
+          }
         } else {
           // Something unexpected happened
           throw new Error('Unexpected response from server');

@@ -210,9 +210,20 @@ class DashboardControllerTest extends TestCase
             'appointment_date' => date('Y-m-d', strtotime('+1 day')), 'appointment_time' => '09:00:00', 'status' => 'confirmed',
         ]);
 
+        // Consultations are completed appointments: two of this doctor's (one last year), one of the other's
+        foreach ([[$this->test_doctor->ID, current_time('Y-m-d')], [$this->test_doctor->ID, (current_time('Y') - 1) . '-06-15'], [$other->ID, current_time('Y-m-d')]] as [$doctor, $day]) {
+            Appointment::create([
+                'patient_id' => $this->test_patient->ID, 'doctor_id' => $doctor,
+                'appointment_date' => $day, 'appointment_time' => '08:00:00', 'status' => 'completed',
+            ]);
+        }
+
         wp_set_current_user($this->test_users['doctor']);
         $data = $this->server->dispatch(new WP_REST_Request('GET', "/{$this->namespace}/dashboard"))->get_data();
         $summary = $data['summary'];
+
+        $this->assertSame(2, $summary['consultations_count'], 'own completed appointments only');
+        $this->assertSame(1, $summary['consultations_this_month']);
 
         $this->assertSame(3, $summary['visitations_count']);
         $this->assertSame(4, $summary['lab_requests']['total'], '1 from setUp + 3 here, not the other doctor\'s');

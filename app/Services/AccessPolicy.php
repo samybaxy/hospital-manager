@@ -44,25 +44,31 @@ class AccessPolicy
     const MAP = [
         // Look patients up: list, search, view, visit history, HMO list for forms.
         // Not lab_tech: the lab sees only what a request carries (view_lab_investigations).
+        // Doctors don't browse or search patients: they open one patient at a time, and
+        // only patients booked with them (see doctorMayReadRequestedRecord()).
         'view_patients' => [
-            'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
             'pharmacy_staff', self::OWN,
         ],
         'create_patients' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'], // registration is front desk and nursing work, not doctors
-        'edit_patients'   => ['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'],
+        'edit_patients'   => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'], // not doctors: their access to patient data is read-only and limited
         'delete_patients' => ['administrator'],
 
-        // Read clinical records: visitations (diagnoses, treatment, history)
+        // Read clinical records: visitations (diagnoses, treatment, history).
+        // Doctors: only patients in their appointment schedule (and their own visits);
+        // VisitationService scopes the list.
         'view_patient_records' => [
-            'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
             self::OWN,
         ],
 
         // The lab worklist and lab reference data. A lab request carries what the lab
         // needs (name, age, sex, provisional diagnosis, tests); LabInvestigationService
         // gives lab-only users nothing more.
+        // Doctors: their own requests and the labs of patients in their appointment
+        // schedule; LabInvestigationService scopes the list.
         'view_lab_investigations' => [
-            'administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
             'lab_tech', self::OWN,
         ],
 
@@ -83,11 +89,14 @@ class AccessPolicy
         // Appointments (AppointmentController applies the "own" limits: doctors see
         // and update their own appointments, patients book, see and cancel their own)
         'view_appointments'     => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::DOCTOR_OWN, self::OWN],
-        'schedule_appointments' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', 'doctor', self::OWN],
+        // Not doctors: bookings are made at the OPD (or by patients), and a doctor who
+        // could book would put any patient into their schedule (and so their records).
+        'schedule_appointments' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::OWN],
         'manage_appointments'   => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::DOCTOR_OWN],
 
         // Hospital-wide dashboard figures (counts, recent activity, everyone's upcoming appointments)
-        'view_hospital_stats' => ['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'],
+        // Not doctors: the figures include every patient's upcoming appointments.
+        'view_hospital_stats' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'],
 
         // Doctor directory administration
         'manage_doctors' => ['administrator'],
@@ -161,7 +170,8 @@ class AccessPolicy
         }
 
         if (in_array(self::DOCTOR_OWN, $allowed, true) && in_array('doctor', $roles, true)
-            && (self::doctorOwnsRequestedVisit($request, $user->ID) || self::doctorOwnsRequestedLab($request, $user->ID))) {
+            && (self::doctorOwnsRequestedVisit($request, $user->ID) || self::doctorOwnsRequestedLab($request, $user->ID)
+                || self::doctorMayReadRequestedRecord($request, $user->ID))) {
             return true;
         }
 
@@ -247,8 +257,12 @@ class AccessPolicy
 
         $labs = self::allowsUser($user, 'view_lab_investigations') || $is_patient; // patients: own
 
-        return [
-            'patients'                   => self::allowsUser($user, 'view_patients'),   // patient list/search menu
+        $is_doctor_only = self::doctorOwnOnly($user, 'view_patients');
+
+        $flags = [
+            'patients'                   => self::allowsAll($user, 'view_patients'), // patient list/search menu (not doctors)
+            // One patient's page: doctors may open patients booked with them (the API checks which)
+            'patient_details'            => self::allowsUser($user, 'view_patients'),
             'visitations'                => $records,
             'lab_dashboard'              => $labs,
             'create_patients'            => self::allowsUser($user, 'create_patients'),
@@ -275,6 +289,106 @@ class AccessPolicy
             // Only users who may read clinical records see full patient details on lab screens
             'lab_patient_details'        => self::allowsUser($user, 'view_patient_records'),
         ];
+
+        // Book appointments for any patient (the OPD). Administrators can through the
+        // API but the app leaves booking to the front desk, as before.
+        $flags['book_appointments'] = self::grantedToUser($user, 'schedule_appointments')
+            || (bool) array_intersect((array) ($user ? $user->roles : []), ['developer', 'hospital_nurse', 'hospital_staff']);
+        // Hospital staff run the outpatient department: their dashboard is the OPD
+        $flags['opd_dashboard'] = $user && in_array('hospital_staff', (array) $user->roles, true);
+
+        // Doctors don't get the doctor directory (menu and page)
+        if ($is_doctor_only) {
+            $flags['doctors'] = false;
+        }
+
+        return $flags;
+    }
+
+    /**
+     * hm_patients IDs a doctor may read: patients with a (not cancelled) appointment
+     * with them, and patients they have recorded a visit or requested a lab for.
+     * As SQL for use in "patient_id IN (...)", with the doctor ID bound.
+     */
+    public static function doctorPatientsSql($doctor_id)
+    {
+        global $wpdb;
+        $doctor_id = (int) $doctor_id;
+        return $wpdb->prepare(
+            "SELECT patient_id FROM {$wpdb->prefix}hm_appointments WHERE doctor_id = %d AND status <> 'cancelled'
+             UNION SELECT patient_id FROM {$wpdb->prefix}hm_visitations WHERE doctor_id = %d
+             UNION SELECT patient_id FROM {$wpdb->prefix}hm_lab_investigations WHERE doctor_id = %d",
+            $doctor_id, $doctor_id, $doctor_id
+        );
+    }
+
+    /** Whether the doctor record $doctor_id may read patient $patient_id's records. */
+    public static function doctorMaySeePatient($doctor_id, $patient_id)
+    {
+        global $wpdb;
+        if (!$doctor_id || !$patient_id) {
+            return false;
+        }
+        return (bool) $wpdb->get_var($wpdb->prepare(
+            "SELECT 1 FROM (" . self::doctorPatientsSql($doctor_id) . ") t WHERE t.patient_id = %d LIMIT 1",
+            $patient_id
+        ));
+    }
+
+    /**
+     * The doctor record ID whose patients limit what $user may read, or null when
+     * $user isn't limited that way (not a doctor, or also has a role that sees all).
+     */
+    public static function readScopeDoctorId($user, $capability)
+    {
+        if (!self::doctorOwnOnly($user, $capability)) {
+            return null;
+        }
+        return self::doctorRecordId($user->ID) ?: -1; // a doctor login without a record sees nothing
+    }
+
+    /**
+     * Doctors reading patient data (GET only):
+     *  - /patients/{id} and /patients/{id}/visitations: patients in their schedule;
+     *  - /visitations/{id}: their own visit, or a patient in their schedule;
+     *  - /lab-investigations/{id}[/history]: their own request, or a patient in their schedule;
+     *  - lists the services scope to those patients (/visitations, /lab-investigations)
+     *    and lab reference data.
+     * Patient lists and search (/patients, /patients/search) are not allowed.
+     */
+    private static function doctorMayReadRequestedRecord($request, $user_id)
+    {
+        if (strtoupper($request->get_method()) !== 'GET') {
+            return false;
+        }
+        $own_doctor_id = self::doctorRecordId($user_id);
+        if (!$own_doctor_id) {
+            return false;
+        }
+        $route = preg_replace('#^/hospital-manager/v1#', '', (string) $request->get_route());
+
+        if (preg_match('#^/patients/(\d+)(/visitations)?$#', $route, $m)) {
+            return self::doctorMaySeePatient($own_doctor_id, (int) $m[1]);
+        }
+        if (preg_match('#^/visitations/(\d+)$#', $route, $m)) {
+            $patient = self::visitColumn((int) $m[1], 'patient_id');
+            return $patient !== null && self::doctorMaySeePatient($own_doctor_id, (int) $patient);
+        }
+        if (preg_match('#^/lab-investigations/(\d+)(/history)?$#', $route, $m)) {
+            global $wpdb;
+            $lab = $wpdb->get_row($wpdb->prepare(
+                "SELECT doctor_id, patient_id FROM {$wpdb->prefix}hm_lab_investigations WHERE ID = %d",
+                (int) $m[1]
+            ), ARRAY_A);
+            return $lab && ((int) $lab['doctor_id'] === $own_doctor_id
+                || self::doctorMaySeePatient($own_doctor_id, (int) $lab['patient_id']));
+        }
+        foreach (['#^/visitations$#', '#^/lab-investigations$#', '#^/lab-categories$#', '#^/lab-test-definitions(/\d+)?$#'] as $pattern) {
+            if (preg_match($pattern, $route)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Roles allowed for a capability (for the frontend, docs and tests). */
@@ -295,7 +409,7 @@ class AccessPolicy
      *    doctor_id is filled in by VisitationController::create_visitation());
      *  - PUT /visitations/{id}: only visits where they are the visit's doctor.
      * Handing a visit to another doctor (doctor_id in the body) is refused.
-     * Viewing and adding to any patient's history is unaffected.
+     * New visits are only for patients the doctor may read (doctorMaySeePatient()).
      */
     private static function doctorOwnsRequestedVisit($request, $user_id)
     {
@@ -309,8 +423,9 @@ class AccessPolicy
         $new_doctor = $request->get_param('doctor_id');
         $other_doctor = $new_doctor !== null && $new_doctor !== '' && (int) $new_doctor !== $own_doctor_id;
 
+        // New visits: only for patients they may read (booked with them or already seen)
         if ($route === '/visitations' && strtoupper($request->get_method()) === 'POST') {
-            return !$other_doctor;
+            return !$other_doctor && self::doctorMaySeePatient($own_doctor_id, (int) $request->get_param('patient_id'));
         }
 
         if (!preg_match('#^/visitations/(\d+)$#', $route, $m)) {

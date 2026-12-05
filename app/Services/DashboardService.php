@@ -37,6 +37,91 @@ class DashboardService extends BaseService
      * @param int $doctor_id hm_doctors.ID (not the WordPress user ID)
      * @param int $days how far back "recent results" go
      */
+    /**
+     * The OPD (front desk) view: today's appointments for every doctor, counts,
+     * active doctors with how many patients each has today (to spread patients
+     * out), and the latest registrations (to book them in).
+     */
+    public static function getOpdSummary()
+    {
+        global $wpdb;
+        $appointments = $wpdb->prefix . 'hm_appointments';
+        $patients = $wpdb->prefix . 'hm_patients';
+        $doctors = $wpdb->prefix . 'hm_doctors';
+        $today = current_time('Y-m-d');
+
+        $queue = $wpdb->get_results($wpdb->prepare(
+            "SELECT a.ID, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time, a.status, a.reason,
+                    CONCAT(p.first_name, ' ', p.last_name) AS patient_name, p.phone AS patient_phone,
+                    CONCAT(d.first_name, ' ', d.last_name) AS doctor_name, d.specialty AS doctor_specialty
+             FROM {$appointments} a
+             LEFT JOIN {$patients} p ON p.ID = a.patient_id
+             LEFT JOIN {$doctors} d ON d.ID = a.doctor_id
+             WHERE a.appointment_date = %s
+             ORDER BY a.appointment_time ASC, a.ID ASC",
+            $today
+        ), ARRAY_A) ?: [];
+
+        $counts = ['total' => count($queue), 'waiting' => 0, 'completed' => 0, 'cancelled' => 0];
+        foreach ($queue as $row) {
+            if (in_array($row['status'], ['pending', 'confirmed', 'scheduled'], true)) {
+                $counts['waiting']++;
+            } elseif ($row['status'] === 'completed') {
+                $counts['completed']++;
+            } elseif (in_array($row['status'], ['cancelled', 'no_show'], true)) {
+                $counts['cancelled']++;
+            }
+        }
+
+        $doctor_loads = $wpdb->get_results($wpdb->prepare(
+            "SELECT d.ID, CONCAT(d.first_name, ' ', d.last_name) AS name, d.specialty,
+                    COUNT(a.ID) AS today_count,
+                    SUM(a.status IN ('pending','confirmed','scheduled')) AS waiting_count
+             FROM {$doctors} d
+             LEFT JOIN {$appointments} a ON a.doctor_id = d.ID AND a.appointment_date = %s
+                  AND a.status NOT IN ('cancelled','no_show')
+             WHERE d.status = 'active' OR d.status IS NULL
+             GROUP BY d.ID, d.first_name, d.last_name, d.specialty
+             ORDER BY today_count ASC, d.first_name ASC",
+            $today
+        ), ARRAY_A) ?: [];
+        foreach ($doctor_loads as &$doctor) {
+            $doctor['today_count'] = (int) $doctor['today_count'];
+            $doctor['waiting_count'] = (int) $doctor['waiting_count'];
+        }
+        unset($doctor);
+
+        // Registered recently, with their next booking (if any) so the desk sees who still needs one
+        $recent_patients = $wpdb->get_results($wpdb->prepare(
+            "SELECT p.ID, p.first_name, p.last_name, p.phone, p.created_at,
+                    (SELECT MIN(a.appointment_date) FROM {$appointments} a
+                      WHERE a.patient_id = p.ID AND a.appointment_date >= %s
+                        AND a.status NOT IN ('cancelled','completed','no_show')) AS next_appointment
+             FROM {$patients} p
+             ORDER BY p.created_at DESC, p.ID DESC
+             LIMIT 6",
+            $today
+        ), ARRAY_A) ?: [];
+
+        return [
+            'date' => $today,
+            'counts' => array_merge($counts, [
+                'patients_registered_today' => (int) $wpdb->get_var($wpdb->prepare(
+                    "SELECT COUNT(*) FROM {$patients} WHERE DATE(created_at) = %s", $today
+                )),
+                'patients_total' => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$patients}"),
+                'upcoming_7_days' => (int) $wpdb->get_var($wpdb->prepare(
+                    "SELECT COUNT(*) FROM {$appointments}
+                     WHERE appointment_date > %s AND appointment_date <= %s AND status NOT IN ('cancelled','completed','no_show')",
+                    $today, gmdate('Y-m-d', strtotime($today . ' +7 days'))
+                )),
+            ]),
+            'queue' => $queue,
+            'doctors' => $doctor_loads,
+            'recent_patients' => $recent_patients,
+        ];
+    }
+
     public static function getDoctorSummary($doctor_id, $days = 7)
     {
         global $wpdb;
@@ -82,7 +167,22 @@ class DashboardService extends BaseService
             $doctor_id, current_time('Y-m-d')
         ));
 
+        // Consultations: the doctor's appointments that were completed (seen)
+        $consultations = $wpdb->get_row($wpdb->prepare(
+            "SELECT COUNT(*) AS total, SUM(appointment_date >= %s) AS this_month
+             FROM {$wpdb->prefix}hm_appointments
+             WHERE doctor_id = %d AND status = 'completed'",
+            current_time('Y-m-01'), $doctor_id
+        ), ARRAY_A) ?: [];
+
+        $patients = (int) $wpdb->get_var(
+            "SELECT COUNT(DISTINCT patient_id) FROM (" . AccessPolicy::doctorPatientsSql($doctor_id) . ") t"
+        );
+
         return [
+            'patients_count' => $patients,
+            'consultations_count' => (int) ($consultations['total'] ?? 0),
+            'consultations_this_month' => (int) ($consultations['this_month'] ?? 0),
             'visitations_count' => (int) ($visits['total'] ?? 0),
             'visitations_this_month' => (int) ($visits['this_month'] ?? 0),
             'patients_seen' => (int) ($visits['patients'] ?? 0),

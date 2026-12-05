@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/apiService';
 import { useUserAccess } from '../hooks/useUserAccess';
 import DoctorLabPanel from '../components/DoctorLabPanel';
+import OpdDashboard from '../components/OpdDashboard';
 
 const EMPTY_INVENTORY = {
   total_items: 0,
@@ -15,7 +16,16 @@ const EMPTY_INVENTORY = {
   total_value: 0,
 };
 
+/** Hospital staff run the OPD: their dashboard is the front desk. */
 const Dashboard = () => {
+  const { role, hasAccess } = useUserAccess();
+  if (role && hasAccess('opd_dashboard')) {
+    return <OpdDashboard />;
+  }
+  return <StandardDashboard />;
+};
+
+const StandardDashboard = () => {
   const { 
     role,
     error: accessError,
@@ -53,6 +63,7 @@ const Dashboard = () => {
   const patientView = isPatient();
   const doctorView = isDoctor();
   const [doctorSummary, setDoctorSummary] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   // Why "Book Appointment" is greyed out, in words that fit the user's role
   const schedulingBlockedReason = doctorView
     ? 'Appointments are booked at the front desk'
@@ -72,7 +83,7 @@ const Dashboard = () => {
 
     const fetchDashboardData = async () => {
       try {
-        setLoading(true);
+        if (refreshTick === 0) setLoading(true); // background refreshes don't flash the spinner
         setError(null);
 
         // Patients get their own summary; hospital-wide figures are for staff.
@@ -91,12 +102,13 @@ const Dashboard = () => {
 
         // Doctors: their own visits, lab requests and appointments, plus results to review
         if (doctorView) {
-          const [statsResponse, doctorResponse] = await Promise.all([api.get('/dashboard/stats'), api.get('/dashboard')]);
+          // Hospital-wide figures (/dashboard/stats) aren't for doctors
+          const doctorResponse = await api.get('/dashboard');
           const data = doctorResponse.data || {};
           const summary = data.summary || null;
           setStats((prev) => ({
             ...prev,
-            patients: (statsResponse.data || {}).patients_count || 0,
+            patients: summary ? summary.patients_count : 0,
             appointments: summary ? summary.upcoming_appointments_count : 0,
           }));
           setDoctorSummary(summary);
@@ -132,7 +144,20 @@ const Dashboard = () => {
     };
 
     fetchDashboardData();
-  }, [role, patientView, doctorView, accessError]);
+  }, [role, patientView, doctorView, accessError, refreshTick]);
+
+  // Doctors: pick up new bookings from the OPD without reloading (every minute,
+  // and as soon as a new-appointment notification arrives)
+  useEffect(() => {
+    if (!doctorView) return undefined;
+    const id = setInterval(() => setRefreshTick((n) => n + 1), 60000);
+    const onNotification = () => setRefreshTick((n) => n + 1);
+    window.addEventListener('hm:new-notifications', onNotification);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('hm:new-notifications', onNotification);
+    };
+  }, [doctorView]);
 
   // Monitor container width to determine stacking
   useEffect(() => {
@@ -213,21 +238,22 @@ const Dashboard = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
                 <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
                   <span className="block text-xl sm:text-2xl font-bold truncate">{stats.patients}</span>
-                  <span className="text-xs sm:text-sm text-gray-500 truncate">Patients</span>
+                  <span className="block text-xs sm:text-sm text-gray-500 truncate">My patients</span>
+                  <span className="block text-xs text-gray-400 truncate">booked or seen</span>
                 </div>
                 <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
                   <span className="block text-xl sm:text-2xl font-bold truncate">{stats.appointments}</span>
                   <span className="block text-xs sm:text-sm text-gray-500 truncate">My appointments</span>
                   <span className="block text-xs text-gray-400 truncate">upcoming</span>
                 </div>
-                <Link to="/visitations" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
-                  <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.visitations_count : 0}</span>
-                  <span className="block text-xs sm:text-sm text-gray-500 truncate">My visitations</span>
+                <Link to="/appointments?status=completed" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
+                  <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.consultations_count : 0}</span>
+                  <span className="block text-xs sm:text-sm text-gray-500 truncate">My consultations</span>
                   {doctorSummary && (
-                    <span className="block text-xs text-gray-400 truncate">{doctorSummary.visitations_this_month} this month</span>
+                    <span className="block text-xs text-gray-400 truncate">{doctorSummary.consultations_this_month} this month</span>
                   )}
                 </Link>
-                <Link to="/lab-investigations" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
+                <Link to="/lab-investigations?mine=1" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
                   <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.lab_requests.total : 0}</span>
                   <span className="block text-xs sm:text-sm text-gray-500 truncate">Lab requests sent</span>
                   {doctorSummary && (
@@ -258,22 +284,10 @@ const Dashboard = () => {
             </div>
           )}
           
+          {/* Doctors get no quick actions: patients and bookings are handled at the front desk */}
+          {!doctorView && (
           <div className="mt-6 flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4">
-            {/* Add New Patient: doctors don't register patients from their dashboard */}
-            {doctorView ? (
-              <div className="flex-1 sm:flex-none">
-                <Button
-                  variant="primary"
-                  disabled
-                  aria-disabled="true"
-                  title="Patients are registered at the front desk"
-                  className="w-full sm:w-auto text-sm sm:text-base px-3 py-2 sm:px-4 sm:py-2"
-                >
-                  Add New Patient
-                </Button>
-                <p className="mt-1 text-xs text-gray-500 text-center sm:text-left">Patients are registered at the front desk</p>
-              </div>
-            ) : canCreatePatients() && (
+            {canCreatePatients() && (
               <div className="relative group flex-1 sm:flex-none">
                 <Link to="/patients/new" className="flex-1 sm:flex-none">
                   <Button variant="primary" className="w-full sm:w-auto text-sm sm:text-base px-3 py-2 sm:px-4 sm:py-2">
@@ -362,11 +376,15 @@ const Dashboard = () => {
               </div>
             )}
           </div>
+          )}
         </Card>
         
         <div className={`gap-6 ${shouldStackCards ? 'flex flex-col' : 'grid grid-cols-1 md:grid-cols-2'}`} ref={cardsContainerRef}>
           <Card title="Upcoming Appointments">
             <div ref={appointmentsRef}>
+            {doctorView && !loading && upcomingAppointments.length > 0 && (
+              <p className="text-xs text-gray-500 pb-2">Booked at the front desk or by your patients. Open one to see the patient's history and lab reports.</p>
+            )}
             {loading ? (
               <div className="flex justify-center p-6">
                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500"></div>
@@ -376,6 +394,15 @@ const Dashboard = () => {
                 {upcomingAppointments.map((appointment) => (
                   <div key={appointment.ID} className={`py-3 ${shouldStackAppointments ? 'flex flex-col space-y-2' : 'flex justify-between items-center'}`}>
                     <div className="min-w-0 flex-1">
+                      {doctorView ? (
+                        <Link
+                          to={`/patients/${appointment.patient_id}?tab=medical`}
+                          state={{ fromAppointment: { ID: appointment.ID, date: appointment.formatted_date, time: appointment.appointment_time, reason: appointment.reason, status: appointment.status } }}
+                          className="font-medium truncate block text-blue-700 hover:underline"
+                        >
+                          {`${appointment.first_name} ${appointment.last_name}`}
+                        </Link>
+                      ) : (
                       <p className="font-medium truncate">
                         {isPatient() ? (
                           // For patients: Show doctor name instead of patient name for privacy
@@ -385,6 +412,7 @@ const Dashboard = () => {
                           `${appointment.first_name} ${appointment.last_name}`
                         )}
                       </p>
+                      )}
                       <div className="flex items-center mt-1 flex-wrap">
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-gray-500 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -406,7 +434,18 @@ const Dashboard = () => {
                         )}
                       </div>
                     </div>
-                    {!isPatient() && (
+                    {doctorView ? (
+                      <div className={shouldStackAppointments ? 'self-start' : 'flex-shrink-0'}>
+                        <Link
+                          to={`/patients/${appointment.patient_id}?tab=medical`}
+                          state={{ fromAppointment: { ID: appointment.ID, date: appointment.formatted_date, time: appointment.appointment_time, reason: appointment.reason, status: appointment.status } }}
+                        >
+                          <Button variant="secondary" className="text-xs px-3 py-1">
+                            Open patient
+                          </Button>
+                        </Link>
+                      </div>
+                    ) : !isPatient() && (
                       <div className={shouldStackAppointments ? 'self-start' : 'flex-shrink-0'}>
                         <Link to={`/appointments/${appointment.ID}`} state={{ returnTo: 'dashboard', returnPath: '/' }}>
                           <Button variant="secondary" className="text-xs px-3 py-1">
@@ -426,7 +465,9 @@ const Dashboard = () => {
             ) : (
               <div className="text-center py-6">
                 <p className="text-gray-500 mb-4">No upcoming appointments</p>
-                {isPatient() ? (
+                {doctorView ? (
+                  <p className="text-sm text-gray-500">Appointments booked at the front desk or by your patients will appear here.</p>
+                ) : isPatient() ? (
                   <Link to="/doctors">
                     <Button variant="primary" className="text-sm">Schedule Appointment</Button>
                   </Link>
