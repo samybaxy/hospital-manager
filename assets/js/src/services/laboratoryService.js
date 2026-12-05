@@ -78,14 +78,23 @@ export const laboratoryService = {
   /**
    * Update investigation status
    */
-  async updateStatus(id, status) {
+  async updateStatus(id, status, extra = {}) {
     try {
-      const response = await apiClient.put(`/lab-investigations/${id}/status`, { status });
+      // extra: { lab_notes, reason }
+      const response = await apiClient.put(`/lab-investigations/${id}/status`, { status, ...extra });
       return response.data;
     } catch (error) {
       console.error('Error updating investigation status:', error);
       throw error;
     }
+  },
+
+  /**
+   * Who changed what on a request, newest first
+   */
+  async getHistory(id) {
+    const response = await apiClient.get(`/lab-investigations/${id}/history`);
+    return (response.data && response.data.data) || [];
   },
 
   /**

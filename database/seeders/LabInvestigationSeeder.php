@@ -30,7 +30,11 @@ class LabInvestigationSeeder extends Seeder
         '24-Hour Urine Protein',
         'COVID-19 PCR',
         'Influenza PCR',
-        'Rheumatoid Factor'
+        'Rheumatoid Factor',
+        // Common enough in Nigeria to appear twice as often
+        'Malaria Parasite (Blood Film)',
+        'Malaria Parasite (Blood Film)',
+        'Malaria Rapid Diagnostic Test',
     ];
     
     /**
@@ -94,7 +98,7 @@ class LabInvestigationSeeder extends Seeder
         $patient_ids = $this->getExistingIds('hm_patients');
         $doctor_ids = $this->getExistingIds('hm_doctors');
         $lab_tech_ids = $this->getUserIds(5, 'lab_tech');
-        $visitation_ids = $this->getExistingIds('hm_visitations');
+        $visitation_ids = $this->getVisitationsCoveringEveryPatient();
         
         if (empty($patient_ids) || empty($doctor_ids) || empty($lab_tech_ids) || empty($visitation_ids)) {
             $this->log('Missing required data for lab investigations. Make sure patients, doctors, and visitations exist.');
@@ -110,13 +114,17 @@ class LabInvestigationSeeder extends Seeder
         
         // Create some lab investigations for each visitation
         $count = 0;
-        $maxRecords = 50;
+        // Scale with patients (was a flat 50, consumed by the first ~20 visits in ID
+        // order, so only ~14 patients ever had labs).
+        // Up to 3 labs per visit, so 3 x patients guarantees the first pass (one visit per
+        // patient) completes before the cap.
+        $maxRecords = max(50, count($patient_ids) * 3);
         
         foreach ($visitation_ids as $visitation_id) {
             if ($count >= $maxRecords) break;
             
             // Get patient and doctor IDs from visitation
-            $visitation = $wpdb->get_row("SELECT patient_id, doctor_id FROM {$wpdb->prefix}hm_visitations WHERE ID = {$visitation_id}");
+            $visitation = $wpdb->get_row("SELECT patient_id, doctor_id, diagnosis FROM {$wpdb->prefix}hm_visitations WHERE ID = {$visitation_id}");
             
             if (!$visitation) continue;
             
@@ -203,10 +211,22 @@ class LabInvestigationSeeder extends Seeder
                 // Generate realistic updated_at date based on status
                 $updated_at = $this->generateUpdatedDate($created_at, $status);
                 
+                // Work not yet picked up belongs to the whole lab (lab_tech_id 0), as
+                // requests made in the app do; finished work has a technician.
+                $outstanding = in_array($status, ['requested', 'sample_collected', 'in_progress'], true);
+                if ($status === 'requested') {
+                    $lab_tech_id = 0;
+                }
+                $roll = rand(1, 10);
+                $priority = $roll === 1 ? 'stat' : ($roll <= 3 ? 'urgent' : 'routine');
+
                 $data = [
                     'visitation_id' => $visitation_id,
                     'doctor_id' => $visitation->doctor_id,
                     'lab_tech_id' => $lab_tech_id,
+                    'provisional_diagnosis' => $visitation->diagnosis ?: 'Under evaluation',
+                    'priority' => $priority,
+                    'results_at' => $outstanding || $status === 'cancelled' ? null : $updated_at,
                     'patient_id' => $visitation->patient_id,
                     'test_type' => $test_type,
                     'sample_type' => $sample_type,
@@ -241,6 +261,37 @@ class LabInvestigationSeeder extends Seeder
      * @param string $table Table name without prefix
      * @return array Array of IDs
      */
+    /**
+     * Visit IDs ordered so that each patient's most recent visit comes first
+     * (shuffled), followed by all remaining visits (shuffled). Iterating this list
+     * gives every patient with a visit at least one lab before any gets extras.
+     *
+     * @return array
+     */
+    protected function getVisitationsCoveringEveryPatient()
+    {
+        global $wpdb;
+        $rows = $wpdb->get_results(
+            "SELECT ID, patient_id FROM {$wpdb->prefix}hm_visitations ORDER BY date DESC, ID DESC"
+        );
+
+        $first = [];
+        $rest = [];
+        foreach ($rows as $row) {
+            if (!isset($first[$row->patient_id])) {
+                $first[$row->patient_id] = $row->ID;
+            } else {
+                $rest[] = $row->ID;
+            }
+        }
+
+        $first = array_values($first);
+        shuffle($first);
+        shuffle($rest);
+
+        return array_merge($first, $rest);
+    }
+
     protected function getExistingIds($table)
     {
         global $wpdb;
@@ -340,6 +391,9 @@ class LabInvestigationSeeder extends Seeder
             ];
         }
         
+        // Pick-list tests (malaria film, RDT) are positive or negative as a whole
+        $positive = rand(1, 100) <= 30;
+
         foreach ($parameters as $param) {
             // Validate parameter structure
             if (!is_array($param)) {
@@ -351,7 +405,58 @@ class LabInvestigationSeeder extends Seeder
             $param_name = $param['name'] ?? 'Unknown Parameter';
             $param_unit = $param['unit'] ?? '';
             $param_ref_range = $param['reference_range'] ?? null;
+
+            // Pick-list results (malaria film, RDT): mostly normal, sometimes not
+            if (!empty($param['options']) && is_array($param['options'])) {
+                $normal = $param['normal_values'] ?? [];
+                $abnormal_options = array_values(array_diff($param['options'], $normal, ['Invalid']));
+                $value = ($positive && $abnormal_options)
+                    ? $abnormal_options[array_rand($abnormal_options)]
+                    : ($normal[0] ?? $param['options'][0]);
+                $flagged = !in_array($value, $normal, true);
+                $results[] = [
+                    'id' => $param_id,
+                    'name' => $param_name,
+                    'unit' => $param_unit,
+                    'value' => $value,
+                    'options' => $param['options'],
+                    'normal_values' => $normal,
+                    'is_abnormal' => $flagged,
+                    'is_critical' => false,
+                    'flag' => $flagged ? 'A' : 'N',
+                ];
+                if ($flagged) {
+                    $is_abnormal = 1;
+                    $abnormal_parameters[] = $param_name;
+                }
+                continue;
+            }
             
+            // Parasite density: only on a positive film; above the critical range now and then
+            if (!empty($param['critical_range']['max']) && empty($param_ref_range)) {
+                if (!$positive) {
+                    continue;
+                }
+                $value = rand(1, 10) === 1 ? rand(100001, 300000) : rand(200, 60000);
+                $critical = $value > (float) $param['critical_range']['max'];
+                $results[] = [
+                    'id' => $param_id,
+                    'name' => $param_name,
+                    'unit' => $param_unit,
+                    'value' => (string) $value,
+                    'critical_range' => $param['critical_range'],
+                    'is_abnormal' => true,
+                    'is_critical' => $critical,
+                    'flag' => $critical ? 'HH' : 'A',
+                ];
+                $is_abnormal = 1;
+                if ($critical) {
+                    $is_critical = 1;
+                    $critical_parameters[] = $param_name;
+                }
+                continue;
+            }
+
             // Skip parameter if no reference range is available
             if (empty($param_ref_range) || !is_array($param_ref_range)) {
                 continue;

@@ -4,34 +4,29 @@ import Card from '../components/Card';
 import Button from '../components/Button';
 import Modal from '../components/Modal';
 import StatusMessage from '../components/StatusMessage';
-// Modified import to ensure it's using the latest version
 import laboratoryService from '../services/laboratoryService';
-// Import new components
+import { api } from '../services/apiService';
 import AddLabInvestigation from '../components/AddLabInvestigation';
 import EditLabInvestigation from '../components/EditLabInvestigation';
-import { useAuth } from '../context/AuthContext';
+import LabRequestHistory from '../components/LabRequestHistory';
 import { useUserAccess } from '../hooks/useUserAccess';
 import ResponsiveTable from '../components/ResponsiveTable';
-const referenceRangeStyles = `
-  .bg-blue-25 {
-    background-color: #f0f9ff;
-  }
-  .bg-orange-25 {
-    background-color: #fffbeb;
-  }
-  .bg-red-25 {
-    background-color: #fef2f2;
-  }
-`;
+import {
+  DATE_PRESETS, PRIORITIES, STATUS_LABELS, OUTSTANDING, presetRange, dateFieldFor,
+  priorityInfo, patientSummary, waitingFor, formatDateTime,
+} from '../utils/labUtils';
 
-// Inject custom styles
+const referenceRangeStyles = `
+  .bg-blue-25 { background-color: #f0f9ff; }
+  .bg-orange-25 { background-color: #fffbeb; }
+  .bg-red-25 { background-color: #fef2f2; }
+`;
 if (typeof document !== 'undefined') {
   const style = document.createElement('style');
   style.textContent = referenceRangeStyles;
   document.head.appendChild(style);
 }
 
-// Helper function for status badge colors
 const getStatusBadgeColor = (status) => {
   const colors = {
     requested: 'bg-blue-100 text-blue-800',
@@ -39,493 +34,148 @@ const getStatusBadgeColor = (status) => {
     in_progress: 'bg-yellow-100 text-yellow-800',
     completed: 'bg-green-100 text-green-800',
     verified: 'bg-purple-100 text-purple-800',
-    cancelled: 'bg-red-100 text-red-800'
+    cancelled: 'bg-red-100 text-red-800',
   };
   return colors[status] || 'bg-gray-100 text-gray-800';
 };
 
-// Helper function for formatting dates
-const formatDate = (dateString) => {
-  return new Date(dateString).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+const formatDate = (dateString) => formatDateTime(dateString);
+
+const selectClass =
+  'block w-full pl-3 pr-8 py-2 border border-gray-300 rounded-md bg-white text-base sm:text-sm focus:outline-none focus:ring-primary-500 focus:border-primary-500';
+
+const actionClass = (tone) => ({
+  blue: 'border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100',
+  green: 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100',
+  indigo: 'border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100',
+  orange: 'border-orange-300 text-orange-700 bg-orange-50 hover:bg-orange-100',
+  red: 'border-red-300 text-red-700 bg-red-50 hover:bg-red-100',
+}[tone] + ' inline-flex items-center justify-center min-h-11 sm:min-h-0 px-2.5 py-1.5 border text-xs font-medium rounded focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500');
+
+/** Lab status steps and what the lab may move a request to next. */
+const NEXT_STATUSES = {
+  requested: ['sample_collected', 'in_progress', 'cancelled'],
+  sample_collected: ['in_progress', 'requested', 'cancelled'],
+  in_progress: ['sample_collected', 'cancelled'],
+  completed: ['verified'],
+  verified: ['completed'],
+  cancelled: ['requested'],
 };
 
 const LabInvestigations = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { isPatient } = useUserAccess();
-  
-  // Extract the patient role check to avoid function recreation in useCallback
+  const { isPatient, hasAccess, canChangeLabRequest, getDoctorId, loading: accessLoading } = useUserAccess();
+
   const userIsPatient = isPatient();
-  
+  const isLab = hasAccess('update_lab_status');            // lab technicians and administrators
+  const canEnterResults = hasAccess('edit_lab_results');
+  const seesPatientRecords = hasAccess('lab_patient_details');
+  const ownRequestsOnly = hasAccess('own_lab_requests_only'); // doctors
+  const doctorId = getDoctorId();
+
   const [investigations, setInvestigations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
-  const [perPage, setPerPage] = useState(10);
+  const [perPage, setPerPage] = useState(25);
+
+  // Filters. The lab starts on its outstanding work; others on everything.
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState(null);
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [datePreset, setDatePreset] = useState('any');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  // ?mine=1 (from the doctor's dashboard) opens the list on the doctor's own requests
+  const [mineOnly, setMineOnly] = useState(() => new URLSearchParams(location.search).get('mine') === '1');
+
   const [selectedInvestigation, setSelectedInvestigation] = useState(null);
   const [showModal, setShowModal] = useState(false);
-  const [modalType, setModalType] = useState('view'); // 'view', 'edit', 'results'
+  const [modalType, setModalType] = useState('view'); // view | results | status | cancel
   const [updateLoading, setUpdateLoading] = useState(false);
-  
-  // New modal states for the form components
+  const [actionError, setActionError] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  
-  // Status message state
-  const [statusMessage, setStatusMessage] = useState({
-    message: '',
-    type: '',
-    show: false
-  });
-  
-  // State for query parameters from Visitations redirect
-  const [visitationData, setVisitationData] = useState({
-    patientId: null,
-    visitationId: null,
-    doctorId: null,
-    labTechId: null
-  });
+  const [editMode, setEditMode] = useState(null); // 'request' | 'results' | null
+  const [historyKey, setHistoryKey] = useState(0);
+  const [statusMessage, setStatusMessage] = useState({ message: '', type: '', show: false });
+  const [visitationId, setVisitationId] = useState(null);
 
-  // Define table columns - applying responsive patterns from guide
-  const columns = useMemo(() => [
-    {
-      accessorKey: 'serial',
-      header: 'S/N',
-      cell: ({ row }) => (
-        <span className="text-sm text-gray-500 font-medium whitespace-nowrap">
-          {(currentPage - 1) * perPage + row.index + 1}
-        </span>
-      ),
-      // Hide on mobile AND tablet for better mobile experience
-      meta: {
-        hideOnMobile: true,
-        hideOnTablet: true,
-        className: 'text-center font-medium min-w-[80px] w-20',
-        cardLabel: 'Serial'
-      },
-      size: 80,
-      minSize: 80,
-      maxSize: 80,
-    },
-    ...(userIsPatient ? [] : [{
-      accessorKey: 'patient_name',
-      header: 'Patient',
-      cell: ({ getValue }) => {
-        const patientName = getValue() || 'Unknown Patient';
-        const initials = patientName.charAt(0).toUpperCase();
-        
-        return (
-          <div className="flex items-center min-w-0">
-            <div className="h-8 w-8 sm:h-10 sm:w-10 rounded-full bg-gray-200 flex items-center justify-center mr-2 sm:mr-3 text-gray-600 font-medium text-xs sm:text-sm flex-shrink-0">
-              {initials}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-gray-900 truncate">
-                {patientName}
-              </div>
-            </div>
-          </div>
-        );
-      },
-      // Hide on mobile only
-      meta: {
-        hideOnMobile: true,
-        hideOnTablet: false,
-        cardLabel: 'Patient'
-      },
-      size: 200,
-    }]),
-    {
-      accessorKey: 'test_type',
-      header: 'Test Type',
-      cell: ({ getValue }) => (
-        <div className="text-sm font-medium text-gray-900 truncate">
-          {getValue() || 'N/A'}
-        </div>
-      ),
-      // Always visible - core information
-      meta: {
-        hideOnMobile: false,
-        hideOnTablet: false,
-        cardLabel: 'Test Type'
-      },
-      size: 180,
-    },
-    {
-      accessorKey: 'doctor_name',
-      header: 'Doctor',
-      cell: ({ getValue }) => (
-        <div className="text-sm font-medium text-gray-900 truncate">
-          {getValue() || 'Unknown Doctor'}
-        </div>
-      ),
-      // Hide on mobile only
-      meta: {
-        hideOnMobile: true,
-        hideOnTablet: false,
-        cardLabel: 'Doctor'
-      },
-      size: 150,
-    },
-    {
-      accessorKey: 'created_at',
-      header: 'Date',
-      cell: ({ getValue }) => (
-        <div className="text-sm font-medium text-gray-900">
-          {formatDate(getValue())}
-        </div>
-      ),
-      // Hide on mobile only
-      meta: {
-        hideOnMobile: true,
-        hideOnTablet: false,
-        cardLabel: 'Date'
-      },
-      size: 130,
-    },
-    {
-      accessorKey: 'status',
-      header: 'Status',
-      cell: ({ getValue }) => (
-        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadgeColor(getValue())}`}>
-          {getValue()?.replace('_', ' ').toUpperCase()}
-        </span>
-      ),
-      // Always visible - important information
-      meta: {
-        hideOnMobile: false,
-        hideOnTablet: false,
-        cardLabel: 'Status'
-      },
-      size: 120,
-    },
-    {
-      accessorKey: 'priority',
-      header: 'Priority',
-      cell: ({ row }) => {
-        const investigation = row.original;
-        return (
-          <div className="flex justify-end space-x-1">
-            {parseInt(investigation.is_critical) === 1 && (
-              <span className="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">
-                Critical
-              </span>
-            )}
-            {parseInt(investigation.is_abnormal) === 1 && (
-              <span className="px-2 py-1 text-xs font-semibold rounded-full bg-orange-100 text-orange-800">
-                Abnormal
-              </span>
-            )}
-            {parseInt(investigation.is_critical) === 0 && parseInt(investigation.is_abnormal) === 0 && (
-              <span className="px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">
-                Normal
-              </span>
-            )}
-          </div>
-        );
-      },
-      // Hide on mobile AND tablet
-      meta: {
-        hideOnMobile: true,
-        hideOnTablet: true,
-        cardLabel: 'Priority'
-      },
-      size: 150,
-    },
-    {
-      accessorKey: 'actions',
-      header: 'Actions',
-      cell: ({ row }) => {
-        const investigation = row.original;
-        return (
-          <div className="flex justify-end space-x-1 sm:space-x-2">
-            <button
-              onClick={() => { openModal(investigation, 'view'); }}
-              className="inline-flex items-center px-2 py-1 sm:px-2.5 sm:py-1.5 border border-blue-300 text-xs font-medium rounded text-blue-700 bg-blue-50 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4 sm:mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-              </svg>
-              <span className="hidden sm:inline">View</span>
-            </button>
-            {(investigation.status === 'completed' || investigation.status === 'verified') && (
-              <button
-                onClick={() => { openModal(investigation, 'results'); }}
-                className="inline-flex items-center px-2 py-1 sm:px-2.5 sm:py-1.5 border border-green-300 text-xs font-medium rounded text-green-700 bg-green-50 hover:bg-green-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4 sm:mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="hidden sm:inline">Results</span>
-              </button>
-            )}
-            {!isPatient() && (
-              <button
-                onClick={() => handleOpenEditModal(investigation)}
-                className="inline-flex items-center px-2 py-1 sm:px-2.5 sm:py-1.5 border border-indigo-300 text-xs font-medium rounded text-indigo-700 bg-indigo-50 hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4 sm:mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                </svg>
-                <span className="hidden sm:inline">Edit</span>
-              </button>
-            )}
-          </div>
-        );
-      },
-      // Always visible - critical functionality
-      meta: {
-        hideOnMobile: false,
-        hideOnTablet: false,
-        headerAlign: 'text-center',
-        cardLabel: 'Actions'
-      },
-      size: 300,
+  // Default status once we know who is looking
+  useEffect(() => {
+    if (statusFilter === null && !accessLoading) {
+      setStatusFilter(isLab ? 'outstanding' : 'all');
     }
-  ], [currentPage, perPage, userIsPatient]);
+  }, [accessLoading, isLab, statusFilter]);
 
-  const handleRowClick = (investigation) => {
-    // For mobile, clicking a row opens the view modal
-    openModal(investigation, 'view');
-  };
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300);
+    return () => clearTimeout(id);
+  }, [searchTerm]);
+
+  const range = useMemo(() => {
+    if (datePreset === 'custom') return { from: customFrom, to: customTo };
+    return presetRange(datePreset);
+  }, [datePreset, customFrom, customTo]);
+
+  const showStatusMessage = (message, type = 'success') => setStatusMessage({ message, type, show: true });
 
   const fetchInvestigations = useCallback(async (page = 1) => {
+    if (statusFilter === null) return;
     try {
       setLoading(true);
-      const params = {
-        page,
-        per_page: perPage
-      };
-      
-      // Only add search if it has a value
-      if (searchTerm && searchTerm.trim()) {
-        params.search = searchTerm.trim();
-      }
-      
-      // Only add status if it's not 'all'
-      if (statusFilter && statusFilter !== 'all') {
-        params.status = statusFilter;
-      }
-      
-      // Note: Patient filtering is now handled automatically by the backend for security
-      // No need to pass patient_id parameter - the backend will enforce it based on user role
-      
-      // Use URLSearchParams to construct proper query string
-      const queryParams = new URLSearchParams();
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          queryParams.append(key, value);
-        }
-      });
-      
-      // Modify the service call to ensure search parameter is included
-      // We'll directly fetch using fetch API to diagnose the issue
-      const queryString = queryParams.toString();
-      const apiUrl = `/wp-json/hospital-manager/v1/lab-investigations?${queryString}`;
-      
-      try {
-        // Create a custom fetch implementation to log and ensure all params are sent
-        const directResponse = await fetch(apiUrl);
-        const directData = await directResponse.json();
-        
-        // Use the direct fetch result instead of the service call
-        const response = {
-          data: directData.data || [],
-          pagination: directData.pagination || {}
-        };
-        
-        setInvestigations(response.data || []);
-        
-        // Handle pagination data from API response
-        if (response.pagination) {
-          setTotalPages(response.pagination.total_pages || 1);
-          setTotalRecords(response.pagination.total || 0);
-          setCurrentPage(response.pagination.current_page || page);
-        } else {
-          // Fallback if pagination object is missing
-          setTotalPages(Math.ceil((response.total || 0) / perPage));
-          setTotalRecords(response.total || 0);
-          setCurrentPage(page);
-        }
-        
-        // Show success message only on initial load (page 1) and if there are investigations
-        if (page === 1 && response.data && response.data.length > 0) {
-          showStatusMessage(`Lab Investigations data loaded successfully (${response.data.length} records found)`, 'success');
-        }
-        
-        setError(null);
-        setLoading(false);
-        return; // Skip the original service call
-      } catch (fetchErr) {
-        console.error('Direct fetch error:', fetchErr);
-        // Continue with original service call as fallback
-      }
-      
-      const response = await laboratoryService.getInvestigations(params);
-      
-      setInvestigations(response.data || []);
-      
-      // Handle pagination data from API response
-      if (response.pagination) {
-        setTotalPages(response.pagination.total_pages || 1);
-        setTotalRecords(response.pagination.total || 0);
-        setCurrentPage(response.pagination.current_page || page);
-      } else {
-        // Fallback if pagination object is missing
-        setTotalPages(Math.ceil((response.total || 0) / perPage));
-        setTotalRecords(response.total || 0);
-        setCurrentPage(page);
-      }
-      
-      // Show success message only on initial load (page 1) and if there are investigations
-      if (page === 1 && response.data && response.data.length > 0) {
-        showStatusMessage(`Lab Investigations data loaded successfully (${response.data.length} records found)`, 'success');
-      }
-      
+      const params = { page, per_page: perPage };
+      if (debouncedSearch) params.search = debouncedSearch;
+      if (statusFilter && statusFilter !== 'all') params.status = statusFilter;
+      if (priorityFilter) params.priority = priorityFilter;
+      if (range.from) params.date_from = range.from;
+      if (range.to) params.date_to = range.to;
+      if (mineOnly && doctorId) params.doctor_id = doctorId;
+
+      const { data: payload } = await api.get('/lab-investigations', params);
+      const rows = (payload && payload.data) || [];
+      setInvestigations(rows);
+      const pagination = (payload && payload.pagination) || {};
+      setTotalPages(pagination.total_pages || 1);
+      setTotalRecords(pagination.total || 0);
+      setCurrentPage(pagination.current_page || page);
       setError(null);
     } catch (err) {
-      console.error('Error fetching lab investigations:', err);
-      setError(err.message || 'Failed to fetch investigations');
+      setError(err.response?.data?.message || err.message || 'Failed to fetch investigations');
       setInvestigations([]);
     } finally {
       setLoading(false);
     }
-  }, [searchTerm, statusFilter, perPage, user, userIsPatient]);
+  }, [statusFilter, priorityFilter, range.from, range.to, debouncedSearch, perPage, mineOnly, doctorId]);
 
   useEffect(() => {
     fetchInvestigations(1);
   }, [fetchInvestigations]);
 
-  // Trigger search when searchTerm or statusFilter changes
+  // ?action=add&visitation_id=… (from a visit) and ?view=ID (from a notification)
   useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      fetchInvestigations(1);
-    }, 300); // Debounce search
-    
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm, statusFilter]);
-
-  // Handle query parameters from Visitations page redirect
-  useEffect(() => {
-    const urlParams = new URLSearchParams(location.search);
-    const action = urlParams.get('action');
-    
-    if (action === 'add') {
-      // Extract and store visitation data
-      setVisitationData({
-        patientId: urlParams.get('patient_id') || null,
-        visitationId: urlParams.get('visitation_id') || null,
-        doctorId: urlParams.get('doctor_id') || null,
-        labTechId: urlParams.get('lab_tech_id') || null
-      });
-      
-      // Open the AddLabInvestigation modal with pre-filled data
+    const params = new URLSearchParams(location.search);
+    if (params.get('mine') === '1') setMineOnly(true);
+    if (params.get('action') === 'add' && params.get('visitation_id')) {
+      setVisitationId(params.get('visitation_id'));
       setShowAddModal(true);
-      
-      // Clear the query parameters from the URL after handling them
       navigate('/lab-investigations', { replace: true });
+    } else if (params.get('view')) {
+      const id = params.get('view');
+      navigate(params.get('mine') === '1' ? '/lab-investigations?mine=1' : '/lab-investigations', { replace: true });
+      laboratoryService.getInvestigation(id)
+        .then((lab) => lab && openModal(lab, 'view'))
+        .catch(() => showStatusMessage('That lab request could not be opened. It may have been removed.', 'error'));
     }
-  }, [location.search, navigate]);
-
-  const handleSearch = (term) => {
-    setSearchTerm(term);
-    setCurrentPage(1);
-  };
-
-  const handleStatusFilter = (status) => {
-    setStatusFilter(status);
-    setCurrentPage(1);
-  };
-
-  // Handle pagination
-  const handlePageChange = (page) => {
-    setCurrentPage(page);
-    fetchInvestigations(page);
-  };
-
-  const handlePreviousPage = () => {
-    const newPage = Math.max(currentPage - 1, 1);
-    handlePageChange(newPage);
-  };
-
-  const handleNextPage = () => {
-    const newPage = Math.min(currentPage + 1, totalPages);
-    handlePageChange(newPage);
-  };
-
-  // Pagination render function
-  const renderPagination = useMemo(() => {
-    const pagesToShow = 5;
-    const pages = [];
-    let startPage = Math.max(1, currentPage - Math.floor(pagesToShow / 2));
-    let endPage = Math.min(totalPages, startPage + pagesToShow - 1);
-    
-    if (endPage - startPage + 1 < pagesToShow) {
-      startPage = Math.max(1, endPage - pagesToShow + 1);
-    }
-    
-    for (let i = startPage; i <= endPage; i++) {
-      pages.push(i);
-    }
-    
-    return (
-      <div className="flex items-center gap-1">
-        {startPage > 1 && (
-          <>
-            <button 
-              onClick={() => handlePageChange(1)}
-              className="relative inline-flex items-center px-2 py-2 border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50"
-            >
-              1
-            </button>
-            {startPage > 2 && <span className="px-2">...</span>}
-          </>
-        )}
-        
-        {pages.map(page => (
-          <button
-            key={page}
-            onClick={() => handlePageChange(page)}
-            className={`relative inline-flex items-center px-3 py-2 border ${
-              currentPage === page
-                ? 'z-10 bg-primary-50 border-primary-500 text-primary-600'
-                : 'border-gray-300 bg-white text-gray-500 hover:bg-gray-50'
-            } text-sm font-medium`}
-          >
-            {page}
-          </button>
-        ))}
-        
-        {endPage < totalPages && (
-          <>
-            {endPage < totalPages - 1 && <span className="px-2">...</span>}
-            <button
-              onClick={() => handlePageChange(totalPages)}
-              className="relative inline-flex items-center px-2 py-2 border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50"
-            >
-              {totalPages}
-            </button>
-          </>
-        )}
-      </div>
-    );
-  }, [currentPage, totalPages, handlePageChange]);
+  }, [location.search, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openModal = (investigation, type = 'view') => {
     setSelectedInvestigation(investigation);
     setModalType(type);
+    setActionError(null);
     setShowModal(true);
   };
 
@@ -533,328 +183,341 @@ const LabInvestigations = () => {
     setShowModal(false);
     setSelectedInvestigation(null);
     setModalType('view');
+    setActionError(null);
   };
 
-  // New handlers for form modals
-  const handleCloseAddModal = () => {
-    setShowAddModal(false);
-    // Clear visitation data when modal is closed
-    setVisitationData({
-      patientId: null,
-      visitationId: null,
-      doctorId: null,
-      labTechId: null
-    });
-  };
-
-  const handleOpenEditModal = (investigation) => {
+  const openEdit = (investigation, mode) => {
+    setShowModal(false);
     setSelectedInvestigation(investigation);
-    setShowEditModal(true);
+    setEditMode(mode);
   };
 
-  const handleCloseEditModal = () => {
-    setShowEditModal(false);
+  const closeEdit = () => {
+    setEditMode(null);
     setSelectedInvestigation(null);
   };
 
-  // Function to show status messages
-  const showStatusMessage = (message, type) => {
-    setStatusMessage({
-      message,
-      type,
-      show: true
-    });
-  };
-
-  const handleStatusMessageDismiss = () => {
-    setStatusMessage({
-      message: '',
-      type: '',
-      show: false
-    });
-  };
-
-  const handleAddSuccess = (newInvestigation) => {
-    // Refresh the investigations list
+  const afterChange = (message) => {
     fetchInvestigations(currentPage);
-    setShowAddModal(false);
-    
-    // Show success message
-    showStatusMessage('Lab investigation created successfully!', 'success');
+    setHistoryKey((k) => k + 1);
+    if (message) showStatusMessage(message, 'success');
   };
 
-  const handleEditSuccess = (updatedInvestigation) => {
-    // Refresh the investigations list
-    fetchInvestigations(currentPage);
-    setShowEditModal(false);
-    setSelectedInvestigation(null);
-    
-    // Show success message
-    showStatusMessage('Lab investigation updated successfully!', 'success');
-  };
-
-  const handleUpdateStatus = async (investigationId, newStatus) => {
+  const handleStatusChange = async (investigation, status, extra = {}) => {
     try {
       setUpdateLoading(true);
-      await laboratoryService.updateStatus(investigationId, newStatus);
-      await fetchInvestigations(currentPage);
+      setActionError(null);
+      await laboratoryService.updateStatus(investigation.ID, status, extra);
       closeModal();
+      afterChange(status === 'cancelled' ? 'Request cancelled.' : `Marked as ${STATUS_LABELS[status].toLowerCase()}.`);
     } catch (err) {
-      console.error('Error updating status:', err);
-      setError(err.message || 'Failed to update status');
+      setActionError(err.response?.data?.message || err.message || 'Could not update the status');
     } finally {
       setUpdateLoading(false);
     }
   };
 
-  const handleUpdateResults = async (investigationId, results, labNotes) => {
-    try {
-      setUpdateLoading(true);
-      await laboratoryService.updateResults(investigationId, {
-        test_results: results,
-        lab_notes: labNotes,
-        status: 'completed'
-      });
-      await fetchInvestigations(currentPage);
-      closeModal();
-    } catch (err) {
-      console.error('Error updating results:', err);
-      setError(err.message || 'Failed to update results');
-    } finally {
-      setUpdateLoading(false);
-    }
+  const columns = useMemo(() => [
+    ...(userIsPatient ? [] : [{
+      accessorKey: 'patient_name',
+      header: 'Patient',
+      cell: ({ row }) => {
+        const lab = row.original;
+        const name = lab.patient_name || 'Unknown patient';
+        return (
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-gray-900 truncate">{name}</div>
+            <div className="text-xs text-gray-500">{[patientSummary(lab), `#${lab.ID}`].filter(Boolean).join(' · ')}</div>
+          </div>
+        );
+      },
+      meta: { cardLabel: 'Patient' },
+      size: 190,
+    }]),
+    {
+      accessorKey: 'test_type',
+      header: 'Test',
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-gray-900 truncate">{row.original.test_type || 'N/A'}</div>
+          {row.original.sample_type && <div className="text-xs text-gray-500">{row.original.sample_type}</div>}
+        </div>
+      ),
+      meta: { cardLabel: 'Test' },
+      size: 170,
+    },
+    ...(userIsPatient ? [] : [{
+      accessorKey: 'provisional_diagnosis',
+      header: 'Provisional diagnosis',
+      cell: ({ getValue }) => (
+        <div className="text-sm text-gray-700 line-clamp-2 max-w-[12rem] whitespace-normal" title={getValue() || ''}>{getValue() || '—'}</div>
+      ),
+      meta: { hideOnMobile: false, hideOnTablet: true, cardLabel: 'Diagnosis' },
+      size: 200,
+    }]),
+    {
+      accessorKey: 'priority',
+      header: 'Priority',
+      cell: ({ row }) => {
+        const lab = row.original;
+        const p = priorityInfo(lab.priority);
+        return (
+          <div className="flex flex-wrap gap-1">
+            <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${p.badge}`}>{p.label}</span>
+            {Number(lab.is_critical) === 1 && <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-red-100 text-red-800">Critical</span>}
+            {Number(lab.is_critical) !== 1 && Number(lab.is_abnormal) === 1 && <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-orange-100 text-orange-800">Abnormal</span>}
+          </div>
+        );
+      },
+      meta: { cardLabel: 'Priority' },
+      size: 130,
+    },
+    {
+      accessorKey: 'created_at',
+      header: 'Requested',
+      cell: ({ row }) => {
+        const lab = row.original;
+        const waiting = OUTSTANDING.includes(lab.status) ? waitingFor(lab.created_at) : '';
+        return (
+          <div className="text-sm text-gray-900 whitespace-nowrap">
+            {formatDate(lab.created_at)}
+            {lab.doctor_name && (
+              <div className="text-xs text-gray-500">
+                by Dr {lab.doctor_name}
+                {lab.doctor_away && <span className="ml-1 rounded bg-amber-100 px-1 font-semibold text-amber-800" title={(lab.doctor_presence && lab.doctor_presence.note) || 'The doctor has set their status to Away'}>away</span>}
+              </div>
+            )}
+            {waiting && <div className="text-xs text-gray-500">waiting {waiting}</div>}
+            {!waiting && lab.results_at && <div className="text-xs text-gray-500">results {formatDate(lab.results_at)}</div>}
+          </div>
+        );
+      },
+      meta: { cardLabel: 'Requested' },
+      size: 150,
+    },
+    {
+      accessorKey: 'status',
+      header: 'Status',
+      cell: ({ getValue }) => (
+        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadgeColor(getValue())}`}>
+          {STATUS_LABELS[getValue()] || getValue()}
+        </span>
+      ),
+      meta: { cardLabel: 'Status' },
+      size: 120,
+    },
+    {
+      accessorKey: 'actions',
+      header: 'Actions',
+      cell: ({ row }) => {
+        const lab = row.original;
+        const done = ['completed', 'verified'].includes(lab.status);
+        const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+        return (
+          <div className="flex flex-wrap justify-end gap-1 sm:gap-2">
+            <button onClick={stop(() => openModal(lab, done ? 'results' : 'view'))} className={actionClass('blue')}>
+              {done ? 'Results' : 'View'}
+            </button>
+            {isLab && lab.status !== 'cancelled' && !done && (
+              <button onClick={stop(() => openModal(lab, 'status'))} className={actionClass('orange')}>Update</button>
+            )}
+            {canEnterResults && lab.status !== 'cancelled' && (
+              <button onClick={stop(() => openEdit(lab, 'results'))} className={actionClass('green')}>
+                {done ? 'Correct' : 'Enter results'}
+              </button>
+            )}
+            {canChangeLabRequest(lab) && (
+              <>
+                <button onClick={stop(() => openEdit(lab, 'request'))} className={actionClass('indigo')}>Edit</button>
+                {!isLab && <button onClick={stop(() => openModal(lab, 'cancel'))} className={actionClass('red')}>Cancel</button>}
+              </>
+            )}
+          </div>
+        );
+      },
+      meta: { headerAlign: 'text-center', cardLabel: 'Actions' },
+      size: 220,
+    },
+  ], [userIsPatient, isLab, canEnterResults, canChangeLabRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const changePage = (page) => fetchInvestigations(Math.min(Math.max(page, 1), totalPages));
+
+  const hasFilters = (statusFilter && statusFilter !== (isLab ? 'outstanding' : 'all')) || priorityFilter || datePreset !== 'any' || debouncedSearch || mineOnly;
+  const resetFilters = () => {
+    setStatusFilter(isLab ? 'outstanding' : 'all');
+    setPriorityFilter('');
+    setDatePreset('any');
+    setCustomFrom('');
+    setCustomTo('');
+    setSearchTerm('');
+    setMineOnly(false);
   };
 
-  if (loading && investigations.length === 0) {
-    return (
-      <div className="flex justify-center items-center py-16">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary-600"></div>
-      </div>
-    );
-  }
-  
-  if (error) {
+  if (error && investigations.length === 0 && !loading) {
     return (
       <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4 mb-4">
         <p>Error: {error}</p>
-        <Button 
-          variant="primary" 
-          className="mt-4"
-          onClick={() => fetchInvestigations(currentPage)}
-        >
-          Try Again
-        </Button>
+        <Button variant="primary" className="mt-4" onClick={() => fetchInvestigations(currentPage)}>Try again</Button>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Apply responsive header pattern from the guide */}
       <div className="bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg p-4 md:p-6 text-white mobile-header-margin md:mx-0">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold">Laboratory Investigations</h1>
-            <p className="text-blue-100 mt-2">
-              {userIsPatient 
-                ? "View your laboratory test results and medical investigations"
-                : "Manage laboratory tests, results, and medical investigations"
-              }
-            </p>
-          </div>
-        </div>
+        <h1 className="text-2xl md:text-3xl font-bold">{mineOnly && ownRequestsOnly ? 'My Lab Requests' : 'Laboratory'}</h1>
+        <p className="text-blue-100 mt-2">
+          {userIsPatient
+            ? 'Your laboratory tests and results'
+            : mineOnly && ownRequestsOnly
+              ? 'Lab tests you have requested, and their results'
+            : isLab
+              ? 'Requests from doctors, most urgent first. Update each one as you work on it and enter results when ready.'
+              : 'Lab tests you and your colleagues have requested, and their results'}
+        </p>
       </div>
-      
-      {/* Search and Filter Controls */}
+
       <Card>
-        {/* Status Message */}
         {statusMessage.show && (
-          <div className="mb-6">
-            <StatusMessage
-              message={statusMessage.message}
-              type={statusMessage.type}
-              onDismiss={handleStatusMessageDismiss}
-            />
+          <div className="mb-4">
+            <StatusMessage message={statusMessage.message} type={statusMessage.type} onDismiss={() => setStatusMessage({ message: '', type: '', show: false })} />
           </div>
         )}
-        
-        <div className="mb-6">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1">
-              <input
-                type="text"
-                placeholder={userIsPatient ? "Search by test type..." : "Search by patient name, test type..."}
-                className="block w-full pl-3 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:placeholder-gray-400 focus:ring-primary-500 focus:border-primary-500 sm:text-sm"
-                value={searchTerm}
-                onChange={(e) => handleSearch(e.target.value)}
-              />
-            </div>
-            <div className="md:w-48">
-              <select
-                className="block w-full pl-3 pr-10 py-2 border border-gray-300 rounded-md leading-5 bg-white focus:outline-none focus:ring-primary-500 focus:border-primary-500 sm:text-sm"
-                value={statusFilter}
-                onChange={(e) => handleStatusFilter(e.target.value)}
-              >
-                <option value="all">All Status</option>
-                <option value="requested">Requested</option>
-                <option value="sample_collected">Sample Collected</option>
-                <option value="in_progress">In Progress</option>
-                <option value="completed">Completed</option>
-                <option value="verified">Verified</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-            <div className="md:w-32">
-              <select
-                className="block w-full pl-3 pr-10 py-2 border border-gray-300 rounded-md leading-5 bg-white focus:outline-none focus:ring-primary-500 focus:border-primary-500 sm:text-sm"
-                value={perPage}
-                onChange={(e) => {
-                  setPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                  // Trigger refetch when per page changes
-                  fetchInvestigations(1);
-                }}
-              >
-                <option value={5}>5 rows</option>
-                <option value={10}>10 rows</option>
-                <option value={25}>25 rows</option>
-                <option value={50}>50 rows</option>
-              </select>
-            </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label htmlFor="lab-search" className="sr-only">Search</label>
+            <input
+              id="lab-search"
+              type="search"
+              placeholder={userIsPatient ? 'Search by test…' : 'Patient name, test, diagnosis or #number'}
+              className={selectClass}
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="lab-status" className="sr-only">Status</label>
+            <select id="lab-status" className={selectClass} value={statusFilter || 'all'} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="outstanding">Outstanding</option>
+              <option value="all">All statuses</option>
+              {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="lab-priority" className="sr-only">Priority</label>
+            <select id="lab-priority" className={selectClass} value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+              <option value="">Any priority</option>
+              {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="lab-dates" className="sr-only">Date</label>
+            <select id="lab-dates" className={selectClass} value={datePreset} onChange={(e) => setDatePreset(e.target.value)}>
+              {DATE_PRESETS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="lab-per-page" className="sr-only">Rows per page</label>
+            <select id="lab-per-page" className={selectClass} value={perPage} onChange={(e) => setPerPage(Number(e.target.value))}>
+              {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} per page</option>)}
+            </select>
           </div>
         </div>
+
+        {datePreset === 'custom' && (
+          <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              From <input type="date" className={selectClass} value={customFrom} max={customTo || undefined} onChange={(e) => setCustomFrom(e.target.value)} />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              To <input type="date" className={selectClass} value={customTo} min={customFrom || undefined} onChange={(e) => setCustomTo(e.target.value)} />
+            </label>
+          </div>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-600">
+          {(range.from || range.to) && (
+            <span>
+              Dates filter on the {dateFieldFor(statusFilter)}
+              {statusFilter === 'outstanding' && '. Older outstanding requests are hidden; choose "Any date" to see all waiting work.'}
+            </span>
+          )}
+          {ownRequestsOnly && (
+            <label className="inline-flex items-center gap-2 min-h-11 sm:min-h-0">
+              <input type="checkbox" className="size-5" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />
+              Only my requests
+            </label>
+          )}
+          {hasFilters && (
+            <button type="button" onClick={resetFilters} className="text-primary-700 hover:underline min-h-11 sm:min-h-0">Clear filters</button>
+          )}
+          <span className="ml-auto text-gray-500">{loading ? 'Loading…' : `${totalRecords} request${totalRecords === 1 ? '' : 's'}`}</span>
+        </div>
       </Card>
-      
-      {/* Investigations Table */}
+
       <Card>
         <ResponsiveTable
           data={investigations}
           columns={columns}
           loading={loading}
-          onRowClick={handleRowClick}
-          emptyMessage={loading ? 'Loading investigations...' : 'No laboratory investigations found'}
+          onRowClick={(lab) => openModal(lab, ['completed', 'verified'].includes(lab.status) ? 'results' : 'view')}
+          emptyMessage={loading ? 'Loading…' : statusFilter === 'outstanding' ? 'Nothing waiting. All requests have been reported.' : 'No lab requests match these filters.'}
           showPagination={false}
           enablePagination={false}
         />
 
-        {/* Custom Pagination */}
-        {!loading && investigations.length > 0 && totalPages > 1 && (
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between px-4 py-4 bg-white border-t border-gray-200 sm:px-6">
-            <div className="mb-4 sm:mb-0 text-sm text-gray-700">
-              <p>
-                Showing <span className="font-semibold">{((currentPage - 1) * perPage) + 1}</span>{' '}
-                to <span className="font-semibold">{Math.min(currentPage * perPage, totalRecords)}</span>{' '}
-                of <span className="font-semibold">{totalRecords}</span> investigations
-              </p>
-            </div>
-            
-            <div className="flex-1 flex justify-between sm:hidden">
-              <button
-                onClick={handlePreviousPage}
-                disabled={currentPage === 1}
-                className={`relative inline-flex items-center px-4 py-2 border text-sm font-medium rounded-md ${
-                  currentPage === 1
-                    ? 'bg-gray-100 border-gray-300 text-gray-400 cursor-not-allowed'
-                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                }`}
-              >
-                Previous
-              </button>
-              <button
-                onClick={handleNextPage}
-                disabled={currentPage === totalPages}
-                className={`ml-3 relative inline-flex items-center px-4 py-2 border text-sm font-medium rounded-md ${
-                  currentPage === totalPages
-                    ? 'bg-gray-100 border-gray-300 text-gray-400 cursor-not-allowed'
-                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                }`}
-              >
-                Next
-              </button>
-            </div>
-            
-            <div className="hidden sm:flex">
-              <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">
-                <button
-                  onClick={handlePreviousPage}
-                  disabled={currentPage === 1}
-                  className={`relative inline-flex items-center px-2 py-2 rounded-l-md border text-sm font-medium ${
-                    currentPage === 1
-                      ? 'bg-gray-100 border-gray-300 text-gray-400 cursor-not-allowed'
-                      : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'
-                  }`}
-                >
-                  <svg className="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clipRule="evenodd" />
-                  </svg>
-                </button>
-                
-                {/* Page numbers */}
-                {renderPagination}
-                
-                <button
-                  onClick={handleNextPage}
-                  disabled={currentPage === totalPages}
-                  className={`relative inline-flex items-center px-2 py-2 rounded-r-md border text-sm font-medium ${
-                    currentPage === totalPages
-                      ? 'bg-gray-100 border-gray-300 text-gray-400 cursor-not-allowed'
-                      : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'
-                  }`}
-                >
-                  <svg className="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" />
-                  </svg>
-                </button>
-              </nav>
+        {!loading && totalPages > 1 && (
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 py-4 border-t border-gray-200">
+            <p className="text-sm text-gray-700">
+              Showing {(currentPage - 1) * perPage + 1}–{Math.min(currentPage * perPage, totalRecords)} of {totalRecords}
+            </p>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => changePage(currentPage - 1)}>Previous</Button>
+              <span className="self-center text-sm text-gray-600">Page {currentPage} of {totalPages}</span>
+              <Button variant="outline" size="sm" disabled={currentPage >= totalPages} onClick={() => changePage(currentPage + 1)}>Next</Button>
             </div>
           </div>
         )}
       </Card>
 
-      {/* Modal for viewing/editing investigations and results */}
       <InvestigationModal
         investigation={selectedInvestigation}
         type={modalType}
         isOpen={showModal}
         onClose={closeModal}
-        onUpdateStatus={handleUpdateStatus}
-        onUpdateResults={handleUpdateResults}
+        onStatusChange={handleStatusChange}
+        onEdit={openEdit}
         loading={updateLoading}
+        error={actionError}
+        isLab={isLab}
+        canEnterResults={canEnterResults}
+        canChange={selectedInvestigation ? canChangeLabRequest(selectedInvestigation) : false}
+        showHistory={!userIsPatient}
+        showVisit={seesPatientRecords}
+        historyKey={historyKey}
       />
 
-      {/* Add Investigation Modal */}
-      <AddLabInvestigation 
+      <AddLabInvestigation
         isOpen={showAddModal}
-        onSuccess={handleAddSuccess}
-        onClose={handleCloseAddModal}
-        patientId={visitationData.patientId}
-        visitationId={visitationData.visitationId}
-        doctorId={visitationData.doctorId}
-        labTechId={visitationData.labTechId}
+        onSuccess={(rows, message) => afterChange(message || 'Lab request sent to the lab.')}
+        onClose={() => { setShowAddModal(false); setVisitationId(null); }}
+        visitationId={visitationId}
       />
 
-      {/* Edit Investigation Modal */}
-      <EditLabInvestigation 
-        isOpen={showEditModal}
-        investigation={selectedInvestigation}
-        onSuccess={handleEditSuccess}
-        onClose={handleCloseEditModal}
+      <EditLabInvestigation
+        isOpen={!!editMode}
+        mode={editMode || 'request'}
+        investigation={editMode ? selectedInvestigation : null}
+        onSuccess={afterChange}
+        onClose={closeEdit}
       />
     </div>
   );
 };
 
 // Lab Investigation View Component
-const LabInvestigationView = ({ investigation }) => {
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
+const LabInvestigationView = ({ investigation, showVisit = false }) => {
 
   return (
     <div className="space-y-6">
@@ -865,18 +528,32 @@ const LabInvestigationView = ({ investigation }) => {
           <div>
             <label className="block text-sm font-medium text-gray-700">Patient Name</label>
             <p className="mt-1 text-sm text-gray-900 font-semibold">{investigation.patient_name || 'Unknown Patient'}</p>
+            {patientSummary(investigation) && <p className="text-xs text-gray-500">{patientSummary(investigation)}</p>}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">Requesting Doctor</label>
-            <p className="mt-1 text-sm text-gray-900 font-semibold">{investigation.doctor_name || 'Unknown Doctor'}</p>
+            <p className="mt-1 text-sm text-gray-900 font-semibold">
+              {investigation.doctor_name || 'Unknown Doctor'}
+              {investigation.doctor_away && (
+                <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
+                  Away{investigation.doctor_presence && investigation.doctor_presence.note ? `: ${investigation.doctor_presence.note}` : ''}
+                </span>
+              )}
+            </p>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">Lab Technician</label>
             <p className="mt-1 text-sm text-gray-900">{investigation.lab_tech_name || 'Not assigned'}</p>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Visitation ID</label>
-            <p className="mt-1 text-sm text-gray-900">#{investigation.visitation_id}</p>
+          {showVisit && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">Visit</label>
+              <p className="mt-1 text-sm text-gray-900">#{investigation.visitation_id}</p>
+            </div>
+          )}
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700">Provisional diagnosis</label>
+            <p className="mt-1 text-sm text-gray-900 whitespace-pre-wrap">{investigation.provisional_diagnosis || '—'}</p>
           </div>
         </div>
       </div>
@@ -896,12 +573,28 @@ const LabInvestigationView = ({ investigation }) => {
           <div>
             <label className="block text-sm font-medium text-gray-700">Status</label>
             <span className={`mt-1 px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadgeColor(investigation.status)}`}>
-              {investigation.status?.replace('_', ' ').toUpperCase()}
+              {STATUS_LABELS[investigation.status] || investigation.status}
             </span>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">Priority</label>
-            <div className="mt-1 flex justify-end space-x-1">
+            <span className={`mt-1 px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${priorityInfo(investigation.priority).badge}`}>
+              {priorityInfo(investigation.priority).label}
+            </span>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700">Requested</label>
+            <p className="mt-1 text-sm text-gray-900">{formatDate(investigation.created_at)}</p>
+          </div>
+          {investigation.results_at && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">Results reported</label>
+              <p className="mt-1 text-sm text-gray-900">{formatDate(investigation.results_at)}</p>
+            </div>
+          )}
+          <div>
+            <label className="block text-sm font-medium text-gray-700">Result flags</label>
+            <div className="mt-1 flex space-x-1">
               {parseInt(investigation.is_critical) === 1 && (
                 <span className="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">
                   Critical
@@ -925,7 +618,7 @@ const LabInvestigationView = ({ investigation }) => {
       {/* Request Notes */}
       {investigation.request_notes && (
         <div className="bg-yellow-50 p-4 rounded-lg">
-          <h3 className="text-lg font-semibold text-gray-900 mb-3">Request Notes</h3>
+          <h3 className="text-lg font-semibold text-gray-900 mb-3">Clinical notes from the doctor</h3>
           <p className="text-sm text-gray-700 whitespace-pre-wrap">{investigation.request_notes}</p>
         </div>
       )}
@@ -1859,141 +1552,111 @@ const LabResultsView = ({ investigation }) => {
 };
 
 // Modal component for investigation details, editing, and results
-const InvestigationModal = ({ investigation, type, isOpen, onClose, onUpdateStatus, onUpdateResults, loading }) => {
-  const [formData, setFormData] = useState({
-    test_type: investigation?.test_type || '',
-    test_results: investigation?.test_results || '',
-    lab_notes: investigation?.lab_notes || '',
-    request_notes: investigation?.request_notes || '',
-    status: investigation?.status || 'requested'
-  });
+/** Move a request through the lab, with an optional note (and a reason when cancelling). */
+const StatusForm = ({ investigation, onSubmit, onClose, loading, cancelOnly = false }) => {
+  const options = cancelOnly ? ['cancelled'] : (NEXT_STATUSES[investigation.status] || []);
+  const [status, setStatus] = useState(options[0] || '');
+  const [labNotes, setLabNotes] = useState(investigation.lab_notes || '');
+  const [reason, setReason] = useState('');
 
-  const handleSubmit = (e) => {
+  const submit = (e) => {
     e.preventDefault();
-    if (type === 'results') {
-      onUpdateResults(investigation.ID, formData.test_results, formData.lab_notes);
-    } else if (type === 'edit') {
-      onUpdateStatus(investigation.ID, formData.status);
-    }
-  };
-
-  const getModalTitle = () => {
-    switch (type) {
-      case 'view': return 'Investigation Details';
-      case 'results': return 'Test Results';
-      case 'edit': return 'Edit Investigation';
-      case 'create': return 'New Investigation';
-      default: return 'Investigation';
-    }
+    const extra = {};
+    if (!cancelOnly && labNotes !== (investigation.lab_notes || '')) extra.lab_notes = labNotes;
+    if (status === 'cancelled') extra.reason = reason;
+    onSubmit(investigation, status, extra);
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={getModalTitle()}>
+    <form onSubmit={submit} className="space-y-4">
+      <div className="rounded-md bg-gray-50 border border-gray-200 p-3 text-sm">
+        <span className="font-semibold">{investigation.patient_name}</span>
+        {patientSummary(investigation) && <span className="text-gray-500"> · {patientSummary(investigation)}</span>}
+        <div>{investigation.test_type} · now <strong>{STATUS_LABELS[investigation.status]}</strong></div>
+      </div>
+      {!cancelOnly && (
+        <fieldset>
+          <legend className="block text-sm font-medium text-gray-700 mb-2">New status</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {options.map((value) => (
+              <label key={value} className={`flex items-center justify-center min-h-11 rounded-md border text-sm cursor-pointer ${status === value ? 'border-primary-600 bg-primary-50 text-primary-800 font-medium' : 'border-gray-300 text-gray-700'}`}>
+                <input type="radio" className="sr-only" name="lab-status" value={value} checked={status === value} onChange={() => setStatus(value)} />
+                {STATUS_LABELS[value]}
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-gray-500">To report results, use "Enter results" instead.</p>
+        </fieldset>
+      )}
+      {!cancelOnly && (
+        <div>
+          <label htmlFor="status-lab-notes" className="block text-sm font-medium text-gray-700 mb-1">Lab notes</label>
+          <textarea id="status-lab-notes" rows={2} className={selectClass} value={labNotes} onChange={(e) => setLabNotes(e.target.value)} placeholder="e.g. Sample haemolysed, recollection requested" />
+        </div>
+      )}
+      {status === 'cancelled' && (
+        <div>
+          <label htmlFor="status-reason" className="block text-sm font-medium text-gray-700 mb-1">Reason for cancelling</label>
+          <textarea id="status-reason" rows={2} className={selectClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={cancelOnly ? 'e.g. Ordered in error' : 'e.g. Sample rejected'} />
+          <p className="mt-1 text-xs text-gray-500">{cancelOnly ? 'The lab is told.' : 'The requesting doctor is told.'}</p>
+        </div>
+      )}
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end pt-2 border-t">
+        <Button type="button" variant="secondary" onClick={onClose} disabled={loading} className="w-full sm:w-auto justify-center">Back</Button>
+        <Button type="submit" variant={status === 'cancelled' ? 'danger' : 'primary'} disabled={loading || !status} className="w-full sm:w-auto justify-center">
+          {loading ? 'Saving…' : status === 'cancelled' ? 'Cancel request' : 'Update status'}
+        </Button>
+      </div>
+    </form>
+  );
+};
+
+const InvestigationModal = ({
+  investigation, type, isOpen, onClose, onStatusChange, onEdit, loading, error,
+  isLab, canEnterResults, canChange, showHistory, showVisit, historyKey,
+}) => {
+  const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => { setHistoryOpen(false); }, [investigation]);
+
+  if (!investigation) return null;
+
+  const titles = { view: 'Lab request', results: 'Lab results', status: 'Update lab request', cancel: 'Cancel lab request' };
+  const done = ['completed', 'verified'].includes(investigation.status);
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={`${titles[type] || 'Lab request'} #${investigation.ID}`} size="xl">
       <div className="space-y-4">
-        {investigation && type === 'view' && (
+        {error && <div className="rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800" role="alert">{error}</div>}
+
+        {(type === 'status' || type === 'cancel') && (
+          <StatusForm investigation={investigation} onSubmit={onStatusChange} onClose={onClose} loading={loading} cancelOnly={type === 'cancel'} />
+        )}
+
+        {(type === 'view' || type === 'results') && (
           <>
-            <LabInvestigationView investigation={investigation} />
-            <div className="flex justify-end pt-4 border-t">
-              <Button variant="secondary" onClick={onClose}>
-                Close
-              </Button>
+            {type === 'results' ? <LabResultsView investigation={investigation} /> : <LabInvestigationView investigation={investigation} showVisit={showVisit} />}
+
+            {showHistory && (
+              <div className="border-t pt-4">
+                <button type="button" onClick={() => setHistoryOpen((o) => !o)} className="text-sm font-medium text-primary-700 hover:underline min-h-11 sm:min-h-0" aria-expanded={historyOpen}>
+                  {historyOpen ? 'Hide edit history' : 'Show edit history'}
+                </button>
+                {historyOpen && <div className="mt-3"><LabRequestHistory investigationId={investigation.ID} refreshKey={historyKey} /></div>}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end pt-4 border-t">
+              <Button variant="secondary" onClick={onClose} className="w-full sm:w-auto justify-center">Close</Button>
+              {canChange && (
+                <Button variant="outline" onClick={() => onEdit(investigation, 'request')} className="w-full sm:w-auto justify-center">Edit request</Button>
+              )}
+              {canEnterResults && investigation.status !== 'cancelled' && (
+                <Button variant="primary" onClick={() => onEdit(investigation, 'results')} className="w-full sm:w-auto justify-center">
+                  {done ? 'Correct results' : 'Enter results'}
+                </Button>
+              )}
             </div>
           </>
-        )}
-
-        {investigation && type === 'results' && (
-          <>
-            <LabResultsView investigation={investigation} />
-            <div className="flex justify-end pt-4 border-t">
-              <Button variant="secondary" onClick={onClose}>
-                Close
-              </Button>
-            </div>
-          </>
-        )}
-
-        {investigation && type === 'edit' && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Patient</label>
-                <p className="mt-1 text-sm text-gray-900">{investigation.patient_name || 'Unknown'}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Doctor</label>
-                <p className="mt-1 text-sm text-gray-900">{investigation.doctor_name || 'Unknown'}</p>
-              </div>
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Test Type</label>
-              <input
-                type="text"
-                className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary-500 focus:border-primary-500"
-                value={formData.test_type || ''}
-                onChange={(e) => setFormData({ ...formData, test_type: e.target.value })}
-              />
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Status</label>
-              <select
-                className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary-500 focus:border-primary-500"
-                value={formData.status}
-                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-              >
-                <option value="requested">Requested</option>
-                <option value="sample_collected">Sample Collected</option>
-                <option value="in_progress">In Progress</option>
-                <option value="completed">Completed</option>
-                <option value="verified">Verified</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-            
-            <div className="flex justify-end space-x-3 pt-4 border-t">
-              <Button variant="secondary" onClick={onClose} disabled={loading}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={loading}>
-                {loading ? 'Updating...' : 'Update Status'}
-              </Button>
-            </div>
-          </form>
-        )}
-
-        {type === 'create' && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Test Type<span className="text-red-500">*</span></label>
-              <input
-                type="text"
-                className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary-500 focus:border-primary-500"
-                value={formData.test_type || ''}
-                onChange={(e) => setFormData({ ...formData, test_type: e.target.value })}
-                placeholder="Enter test type..."
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Request Notes</label>
-              <textarea
-                rows={3}
-                className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary-500 focus:border-primary-500"
-                value={formData.request_notes || ''}
-                onChange={(e) => setFormData({ ...formData, request_notes: e.target.value })}
-                placeholder="Enter request notes..."
-              />
-            </div>
-            <div className="flex justify-end space-x-3 pt-4 border-t">
-              <Button variant="secondary" onClick={onClose} disabled={loading}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={loading}>
-                {loading ? 'Creating...' : 'Create Investigation'}
-              </Button>
-            </div>
-          </form>
         )}
       </div>
     </Modal>

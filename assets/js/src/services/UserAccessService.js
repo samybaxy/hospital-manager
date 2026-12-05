@@ -51,7 +51,9 @@ class UserAccessService {
       if (response.data && response.data.success) {
         this.accessData = {
           role: response.data.data.role,
-          permissions: response.data.data.access || {}
+          permissions: response.data.data.access || {},
+          // hm_doctors.ID of this user (visits store this, not the WordPress user ID)
+          doctorId: response.data.data.doctor_id ?? null
         };
       } else {
         throw new Error('Invalid response format from access API');
@@ -270,6 +272,103 @@ class UserAccessService {
       result[route] = this.hasAccess(route);
     });
     return result;
+  }
+
+  /**
+   * Check if user can create patients
+   * @returns {boolean} - Whether user can create patients
+   */
+  canCreatePatients() {
+    return this.hasAccess('create_patients');
+  }
+
+  /**
+   * Check if user can edit patients
+   * @returns {boolean} - Whether user can edit patients
+   */
+  canEditPatients() {
+    return this.hasAccess('edit_patients');
+  }
+
+  /**
+   * hm_doctors.ID of the current user (null if not a doctor)
+   * @returns {number|null}
+   */
+  getDoctorId() {
+    return this.accessData?.doctorId ?? null;
+  }
+
+  /**
+   * Doctor to lock new visits to: doctors record visits under themselves
+   * (enforced by the API). Null when the user may choose any doctor.
+   * @returns {number|null}
+   */
+  getLockedVisitDoctorId() {
+    return this.hasAccess('add_own_visits_only') ? this.getDoctorId() : null;
+  }
+
+  /**
+   * Check if user can edit a specific visit. Mirrors the API (AccessPolicy):
+   * doctors may only edit visits where they are the visit's doctor.
+   * @param {Object} visit - Visit with doctor_id
+   * @returns {boolean}
+   */
+  canEditVisit(visit) {
+    if (!visit || !this.hasAccess('edit_visitation')) {
+      return false;
+    }
+    if (!this.hasAccess('edit_own_visits_only')) {
+      return true;
+    }
+    const doctorId = this.accessData?.doctorId;
+    return doctorId != null && Number(visit.doctor_id) === Number(doctorId);
+  }
+
+  /**
+   * Whether the user may request lab tests for this visit. Mirrors the API
+   * (AccessPolicy): doctors only for visits where they are the visit's doctor.
+   * @param {Object} visit - Visit with doctor_id
+   * @returns {boolean}
+   */
+  canRequestLabsForVisit(visit) {
+    if (!visit || !this.hasAccess('request_lab_investigations')) {
+      return false;
+    }
+    if (!this.hasAccess('own_lab_requests_only')) {
+      return true;
+    }
+    const doctorId = this.accessData?.doctorId;
+    return doctorId != null && Number(visit.doctor_id) === Number(doctorId);
+  }
+
+  /**
+   * Whether the user may edit or cancel this lab request: administrators, or the
+   * doctor who made it, until the lab has reported results.
+   * @param {Object} lab - Lab request with doctor_id and status
+   * @returns {boolean}
+   */
+  canChangeLabRequest(lab) {
+    if (!lab || !this.hasAccess('edit_lab_requests')) {
+      return false;
+    }
+    if (['completed', 'verified', 'cancelled'].includes(lab.status)) {
+      return false;
+    }
+    if (!this.hasAccess('own_lab_requests_only')) {
+      return true;
+    }
+    const doctorId = this.accessData?.doctorId;
+    return doctorId != null && Number(lab.doctor_id) === Number(doctorId);
+  }
+
+  /**
+   * Check if user can schedule appointments
+   * @returns {boolean} - Whether user can schedule appointments
+   */
+  canScheduleAppointments() {
+    // Explicitly check the schedule_appointments permission
+    // Administrators should NOT have this permission by default
+    return this.hasCapability('schedule_appointments');
   }
 }
 

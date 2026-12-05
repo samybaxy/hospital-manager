@@ -14,9 +14,11 @@ class AuditLogger
      * @param int $entityId The ID of the entity being affected
      * @param array|string $details Additional details about the action (array or JSON string)
      * @param int|null $userId Optional user ID, uses current user if not provided
+     * @param array|null $changes What an edit changed: field => ['from' => old, 'to' => new]
+     *                            (stored in the changes column)
      * @return AuditLog|bool The created log entry or false on failure
      */
-    public static function log($action, $entityType, $entityId, $details = [], $userId = null)
+    public static function log($action, $entityType, $entityId, $details = [], $userId = null, $changes = null)
     {
         try {
             // If userId is not provided, use current user
@@ -67,6 +69,14 @@ class AuditLogger
                 'user_agent' => $userAgent,
                 'created_at' => current_time('mysql')
             ]);
+            if (is_array($changes) && $changes) {
+                $logData['changes'] = wp_json_encode($changes);
+            }
+
+            // hm_audit_logs has no ip_address / user_agent columns: inserting them made
+            // every audit write fail ("Unknown column 'ip_address'"), silently, because
+            // of the catch below. Store them inside the details JSON instead.
+            $logData = self::moveRequestMetaIntoDetails($logData);
 
             // Create the audit log entry
             $logEntry = AuditLog::create($logData);
@@ -82,6 +92,36 @@ class AuditLogger
         }
     }
     
+    /**
+     * Fold ip_address / user_agent into the details JSON and drop them as columns.
+     *
+     * @param array $logData
+     * @return array
+     */
+    private static function moveRequestMetaIntoDetails(array $logData)
+    {
+        $meta = [];
+        foreach (['ip_address', 'user_agent'] as $key) {
+            if (array_key_exists($key, $logData)) {
+                if ($logData[$key] !== null && $logData[$key] !== '') {
+                    $meta[$key] = $logData[$key];
+                }
+                unset($logData[$key]);
+            }
+        }
+
+        if ($meta) {
+            $details = json_decode((string) ($logData['details'] ?? ''), true);
+            if (!is_array($details)) {
+                $details = [];
+            }
+            // Explicit values passed in details win over request metadata
+            $logData['details'] = wp_json_encode(array_merge($meta, $details));
+        }
+
+        return $logData;
+    }
+
     /**
      * Check if a string is valid JSON
      *
@@ -110,7 +150,9 @@ class AuditLogger
             'create_visitation' => 'Created new visitation record',
             'update_biodata' => 'Updated patient biodata',
             'create_lab_request' => 'Requested lab investigation',
+            'update_lab_request' => 'Edited lab request',
             'update_lab_results' => 'Updated lab results',
+            'update_lab_status' => 'Changed lab request status',
             'view_patient' => 'Viewed patient record',
             'update_patient' => 'Updated patient information'
         ];
