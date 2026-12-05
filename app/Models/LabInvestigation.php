@@ -12,7 +12,10 @@ class LabInvestigation extends BaseModel
     protected $primaryKey = 'ID';
     protected $tableName = 'hm_lab_investigations';
     protected static $cache_expiration = 1200; // 20 minutes
-    
+
+    /** Request priorities, most pressing last. "stat" = immediately. */
+    const PRIORITIES = ['routine', 'urgent', 'stat'];
+
     protected $fillable = [
         'visitation_id',
         'patient_id',
@@ -20,6 +23,8 @@ class LabInvestigation extends BaseModel
         'lab_tech_id',
         'test_type',
         'sample_type',
+        'provisional_diagnosis',
+        'priority',
         'request_notes',
         'lab_notes',
         'test_results',
@@ -27,6 +32,7 @@ class LabInvestigation extends BaseModel
         'is_abnormal',
         'is_critical',
         'status',
+        'results_at',
         'created_at',
         'updated_at'
     ];
@@ -134,10 +140,10 @@ class LabInvestigation extends BaseModel
         $count = (int)$wpdb->get_var($wpdb->prepare(
             "SELECT COUNT(*) FROM {$table} 
             WHERE lab_tech_id = %d 
-            AND status = %s 
-            AND DATE(created_at) = CURDATE()",
+            AND status IN ('completed', 'verified')
+            AND DATE(COALESCE(results_at, updated_at)) = %s",
             $techId,
-            'completed'
+            current_time('Y-m-d')
         ));
         
         static::setToCache($cache_key, $count, 300); // 5 minutes for today's count
@@ -169,7 +175,7 @@ class LabInvestigation extends BaseModel
                 LEFT JOIN {$wpdb->prefix}hm_doctors d ON l.doctor_id = d.ID
                 WHERE l.lab_tech_id = %d 
                 AND l.status IN ('requested', 'sample_collected', 'in_progress')
-                ORDER BY l.created_at ASC
+                ORDER BY FIELD(l.priority, 'stat', 'urgent', 'routine'), l.created_at ASC
                 LIMIT %d",
                 $techId,
                 $limit
@@ -181,7 +187,7 @@ class LabInvestigation extends BaseModel
                 LEFT JOIN {$wpdb->prefix}hm_patients p ON l.patient_id = p.ID
                 LEFT JOIN {$wpdb->prefix}hm_doctors d ON l.doctor_id = d.ID
                 WHERE l.status IN ('requested', 'sample_collected', 'in_progress')
-                ORDER BY l.created_at ASC
+                ORDER BY FIELD(l.priority, 'stat', 'urgent', 'routine'), l.created_at ASC
                 LIMIT %d",
                 $limit
             );
@@ -329,11 +335,13 @@ class LabInvestigation extends BaseModel
     /**
      * Update test results and flags
      */
-    public function updateResults($results, $flags = null, $lab_notes = null)
+    public function updateResults($results, $flags = null, $lab_notes = null, $status = 'completed', $patient_gender = null, $patient_age = null)
     {
+        $results = $this->flagResults($results, $patient_gender, $patient_age);
         $this->attributes['test_results'] = is_array($results) ? json_encode($results) : $results;
-        $this->attributes['status'] = 'completed';
+        $this->attributes['status'] = in_array($status, ['completed', 'verified'], true) ? $status : 'completed';
         $this->attributes['updated_at'] = current_time('mysql');
+        $this->attributes['results_at'] = current_time('mysql');
         
         if ($flags !== null) {
             $this->attributes['flags'] = is_array($flags) ? json_encode($flags) : $flags;
@@ -343,11 +351,10 @@ class LabInvestigation extends BaseModel
             $this->attributes['lab_notes'] = $lab_notes;
         }
         
-        // Check for abnormal or critical values
-        if (is_array($results)) {
-            $this->attributes['is_abnormal'] = $this->checkAbnormalResults($results);
-            $this->attributes['is_critical'] = $this->checkCriticalResults($results);
-        }
+        // Check for abnormal or critical values (results may arrive as an array or a
+        // JSON string; both shapes are handled by resultParameters())
+        $this->attributes['is_abnormal'] = $this->checkAbnormalResults($results);
+        $this->attributes['is_critical'] = $this->checkCriticalResults($results);
         
         $result = $this->save();
         
@@ -361,13 +368,114 @@ class LabInvestigation extends BaseModel
     /**
      * Check if results contain abnormal values
      */
+    /**
+     * The individual result parameters, whatever shape the results came in:
+     * {"parameters": [...]} (what the app and seeders store), a bare list, or either
+     * as a JSON string. The checks below used to loop over the top level, so with the
+     * stored shape they only ever saw the "parameters" key and never flagged anything.
+     *
+     * @param mixed $results
+     * @return array
+     */
+    protected function resultParameters($results)
+    {
+        if (is_string($results)) {
+            $results = json_decode($results, true);
+        }
+        if (!is_array($results)) {
+            return [];
+        }
+        if (isset($results['parameters']) && is_array($results['parameters'])) {
+            return $results['parameters'];
+        }
+        return array_values(array_filter($results, 'is_array'));
+    }
+
+    /**
+     * Mark each result parameter abnormal/critical when the lab didn't say:
+     *  - from its flag: H / L / A (abnormal), HH / LL / C / critical (critical);
+     *  - else a numeric value outside its reference range is abnormal, and outside its
+     *    critical_range critical. Ranges are {min, max}, or keyed by sex (male/female) or
+     *    age group (adult/child, child under 18), as the test definitions store them.
+     * Only the {"parameters": [...]} shape is changed; anything else is returned as is.
+     *
+     * @param mixed       $results
+     * @param string|null $gender 'Male' / 'Female'
+     * @param int|null    $age    years
+     * @return mixed
+     */
+    public function flagResults($results, $gender = null, $age = null)
+    {
+        if (is_string($results)) {
+            $decoded = json_decode($results, true);
+            if (!is_array($decoded)) {
+                return $results;
+            }
+            $results = $decoded;
+        }
+        if (!is_array($results) || !isset($results['parameters']) || !is_array($results['parameters'])) {
+            return $results;
+        }
+
+        $sex = strtolower((string) $gender);
+        $group = $age !== null && $age !== '' && (int) $age < 18 ? 'child' : 'adult';
+        $pick = function ($range) use ($sex, $group) {
+            if (!is_array($range)) {
+                return null;
+            }
+            foreach ([$sex, $group, 'adult'] as $key) {
+                if ($key !== '' && isset($range[$key]) && is_array($range[$key])) {
+                    $range = $range[$key];
+                    break;
+                }
+            }
+            return isset($range['min'], $range['max']) && is_numeric($range['min']) && is_numeric($range['max'])
+                ? [(float) $range['min'], (float) $range['max']]
+                : null;
+        };
+
+        foreach ($results['parameters'] as $i => $param) {
+            if (!is_array($param)) {
+                continue;
+            }
+            $flag = strtoupper(trim((string) ($param['flag'] ?? '')));
+            $critical = in_array($flag, ['HH', 'LL', 'C', 'CRITICAL', 'CRIT'], true);
+            $abnormal = $critical || in_array($flag, ['H', 'L', 'A', 'HIGH', 'LOW', 'ABNORMAL', 'POS', 'POSITIVE'], true);
+
+            // Pick-list results: anything other than a normal value is abnormal
+            if ($flag === '' && !empty($param['normal_values']) && is_array($param['normal_values'])
+                && isset($param['value']) && trim((string) $param['value']) !== '' && !is_numeric($param['value'])) {
+                $normal = array_map('strtolower', array_map('strval', $param['normal_values']));
+                $abnormal = !in_array(strtolower(trim((string) $param['value'])), $normal, true);
+                $results['parameters'][$i]['flag'] = $abnormal ? 'A' : 'N';
+            }
+
+            if ($flag === '' && isset($param['value']) && is_numeric($param['value'])) {
+                $value = (float) $param['value'];
+                $range = $pick($param['reference_range'] ?? null);
+                $critical_range = $pick($param['critical_range'] ?? null);
+                if ($critical_range && ($value < $critical_range[0] || $value > $critical_range[1])) {
+                    $critical = $abnormal = true;
+                    $results['parameters'][$i]['flag'] = $value < $critical_range[0] ? 'LL' : 'HH';
+                } elseif ($range && ($value < $range[0] || $value > $range[1])) {
+                    $abnormal = true;
+                    $results['parameters'][$i]['flag'] = $value < $range[0] ? 'L' : 'H';
+                }
+            }
+
+            if (!isset($param['is_abnormal']) || $param['is_abnormal'] === '' || $param['is_abnormal'] === null) {
+                $results['parameters'][$i]['is_abnormal'] = $abnormal;
+            }
+            if (!isset($param['is_critical']) || $param['is_critical'] === '' || $param['is_critical'] === null) {
+                $results['parameters'][$i]['is_critical'] = $critical;
+            }
+        }
+        return $results;
+    }
+
     protected function checkAbnormalResults($results)
     {
-        if (!is_array($results)) {
-            return 0;
-        }
-        
-        foreach ($results as $parameter) {
+        foreach ($this->resultParameters($results) as $parameter) {
             if (isset($parameter['is_abnormal']) && $parameter['is_abnormal']) {
                 return 1;
             }
@@ -381,11 +489,7 @@ class LabInvestigation extends BaseModel
      */
     protected function checkCriticalResults($results)
     {
-        if (!is_array($results)) {
-            return 0;
-        }
-        
-        foreach ($results as $parameter) {
+        foreach ($this->resultParameters($results) as $parameter) {
             if (isset($parameter['is_critical']) && $parameter['is_critical']) {
                 return 1;
             }
