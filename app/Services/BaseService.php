@@ -149,6 +149,13 @@ abstract class BaseService
         }
     }
 
+    /** Mark cached results stale after a change outside the hm_* tables (e.g. user meta). */
+    public static function bumpDataGeneration()
+    {
+        self::$data_dirty = true;
+        self::flushDataGeneration();
+    }
+
     /** Current data generation (for model caches). */
     public static function currentDataGeneration()
     {

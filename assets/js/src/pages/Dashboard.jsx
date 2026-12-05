@@ -6,6 +6,7 @@ import { api } from '../services/apiService';
 import { useUserAccess } from '../hooks/useUserAccess';
 import DoctorLabPanel from '../components/DoctorLabPanel';
 import OpdDashboard from '../components/OpdDashboard';
+import PresenceToggle from '../components/PresenceToggle';
 
 const EMPTY_INVENTORY = {
   total_items: 0,
@@ -64,6 +65,7 @@ const StandardDashboard = () => {
   const doctorView = isDoctor();
   const [doctorSummary, setDoctorSummary] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [doctorPresence, setDoctorPresence] = useState(null);
   // Why "Book Appointment" is greyed out, in words that fit the user's role
   const schedulingBlockedReason = doctorView
     ? 'Appointments are booked at the front desk'
@@ -112,6 +114,8 @@ const StandardDashboard = () => {
             appointments: summary ? summary.upcoming_appointments_count : 0,
           }));
           setDoctorSummary(summary);
+          // Only the first load: background refreshes mustn't undo a change in progress
+          if (data.presence) setDoctorPresence((prev) => prev || data.presence);
           setUpcomingAppointments(data.upcoming_appointments || []);
           return;
         }
@@ -206,6 +210,11 @@ const StandardDashboard = () => {
       
       <div className="space-y-8 mt-6">
         <Card title="Dashboard Overview">
+          {doctorView && doctorPresence && (
+            <div className="mb-4">
+              <PresenceToggle initial={doctorPresence} />
+            </div>
+          )}
           {error && (
             <div className="bg-red-50 p-4 mb-4 rounded-md border border-red-200 text-red-700">
               {error}

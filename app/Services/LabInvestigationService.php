@@ -24,7 +24,7 @@ class LabInvestigationService extends BaseService
         'provisional_diagnosis', 'priority', 'request_notes', 'lab_notes', 'test_results', 'flags',
         'is_abnormal', 'is_critical', 'status', 'results_at', 'created_at', 'updated_at',
         'patient_name', 'patient_first_name', 'patient_last_name', 'patient_age', 'patient_gender',
-        'doctor_name', 'lab_tech_name',
+        'doctor_name', 'doctor_presence', 'doctor_away', 'lab_tech_name',
     ];
 
     /** Drop cached lab figures (LabResultService's dashboard counts) after a change. */
@@ -151,7 +151,7 @@ class LabInvestigationService extends BaseService
 
         $data = array_map(function ($row) use ($full_patient_details) {
             return self::formatInvestigationResult($row, $full_patient_details);
-        }, $rows ?: []);
+        }, DoctorPresence::attach($rows ?: []));
 
         return [
             'data' => $data,
@@ -256,7 +256,7 @@ class LabInvestigationService extends BaseService
             $investigation_id
         ), ARRAY_A);
 
-        return $row ? self::formatInvestigationResult($row, $full_patient_details) : null;
+        return $row ? self::formatInvestigationResult(DoctorPresence::attach([$row])[0], $full_patient_details) : null;
     }
 
     /**

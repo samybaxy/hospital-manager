@@ -116,10 +116,19 @@ class DashboardService extends BaseService
                     $today, gmdate('Y-m-d', strtotime($today . ' +7 days'))
                 )),
             ]),
-            'queue' => $queue,
-            'doctors' => $doctor_loads,
+            'queue' => DoctorPresence::attach($queue),
+            // Available doctors first, then least busy
+            'doctors' => self::availableFirst(DoctorPresence::attach($doctor_loads, 'ID')),
             'recent_patients' => $recent_patients,
         ];
+    }
+
+    /** Keep the order (least busy first) but put away doctors last. */
+    private static function availableFirst(array $doctors)
+    {
+        $available = array_values(array_filter($doctors, function ($d) { return !$d['doctor_away']; }));
+        $away = array_values(array_filter($doctors, function ($d) { return $d['doctor_away']; }));
+        return array_merge($available, $away);
     }
 
     public static function getDoctorSummary($doctor_id, $days = 7)

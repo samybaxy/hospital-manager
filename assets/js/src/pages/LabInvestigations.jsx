@@ -281,7 +281,12 @@ const LabInvestigations = () => {
         return (
           <div className="text-sm text-gray-900 whitespace-nowrap">
             {formatDate(lab.created_at)}
-            {lab.doctor_name && <div className="text-xs text-gray-500">by Dr {lab.doctor_name}</div>}
+            {lab.doctor_name && (
+              <div className="text-xs text-gray-500">
+                by Dr {lab.doctor_name}
+                {lab.doctor_away && <span className="ml-1 rounded bg-amber-100 px-1 font-semibold text-amber-800" title={(lab.doctor_presence && lab.doctor_presence.note) || 'The doctor has set their status to Away'}>away</span>}
+              </div>
+            )}
             {waiting && <div className="text-xs text-gray-500">waiting {waiting}</div>}
             {!waiting && lab.results_at && <div className="text-xs text-gray-500">results {formatDate(lab.results_at)}</div>}
           </div>
@@ -527,7 +532,14 @@ const LabInvestigationView = ({ investigation, showVisit = false }) => {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">Requesting Doctor</label>
-            <p className="mt-1 text-sm text-gray-900 font-semibold">{investigation.doctor_name || 'Unknown Doctor'}</p>
+            <p className="mt-1 text-sm text-gray-900 font-semibold">
+              {investigation.doctor_name || 'Unknown Doctor'}
+              {investigation.doctor_away && (
+                <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
+                  Away{investigation.doctor_presence && investigation.doctor_presence.note ? `: ${investigation.doctor_presence.note}` : ''}
+                </span>
+              )}
+            </p>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">Lab Technician</label>

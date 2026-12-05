@@ -103,6 +103,9 @@ class DoctorController extends BaseController
                 }
             }
             
+            // Available / away, as each doctor set it
+            $doctors_array = \HospitalManager\Services\DoctorPresence::attach($doctors_array, 'ID');
+
             $response_data = [
                 'success' => true,
                 'message' => 'Doctors retrieved successfully',
@@ -180,6 +183,7 @@ class DoctorController extends BaseController
                 'years_experience' => $doctor->years_experience,
                 'office' => $doctor->office,
                 'appointment_availability' => $doctor->appointment_availability,
+                'presence' => \HospitalManager\Services\DoctorPresence::get($doctor->user_id),
             ];
             
             return new WP_REST_Response($response);

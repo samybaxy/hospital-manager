@@ -162,6 +162,7 @@ class DashboardController extends WP_REST_Controller
             'pending_reports' => $this->models_to_array($pending_reports),
             'total_patients_today' => count($todays_appointments),
             'summary' => DashboardService::getDoctorSummary($doctor->ID),
+                'presence' => \HospitalManager\Services\DoctorPresence::get($user_id),
             // Their own upcoming appointments (they may only open their own)
             'upcoming_appointments' => DashboardService::getUpcomingAppointments(5, (int) $doctor->ID),
         ], 200);

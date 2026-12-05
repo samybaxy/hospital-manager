@@ -49,6 +49,7 @@ const Doctors = () => {
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-gray-900 truncate">
                 {fullName}
+                {doctor.doctor_away && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-800">Away</span>}
               </div>
               <div className="text-xs sm:text-sm text-gray-500 truncate">
                 ID: {doctor.ID}

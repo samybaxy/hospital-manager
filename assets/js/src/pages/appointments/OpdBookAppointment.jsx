@@ -225,11 +225,16 @@ const OpdBookAppointment = () => {
                 <option value="">Choose a doctor…</option>
                 {doctors.map((d) => (
                   <option key={d.ID} value={d.ID}>
-                    Dr. {d.name}{d.specialty ? ` (${d.specialty})` : ''}: {d.today_count} booked today
+                    Dr. {d.name}{d.specialty ? ` (${d.specialty})` : ''}: {d.today_count} booked today{d.doctor_away ? ' (away)' : ''}
                   </option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-gray-500">Doctors with the fewest patients today are listed first.</p>
+              <p className="mt-1 text-xs text-gray-500">Available doctors with the fewest patients today are listed first.</p>
+              {doctor && doctor.doctor_away && (
+                <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+                  Dr. {doctor.name} has set their status to Away{doctor.doctor_presence && doctor.doctor_presence.note ? `: ${doctor.doctor_presence.note}` : ''}. You can still book a later time.
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="opd-date" className="block text-sm font-medium text-gray-700 mb-1">Date</label>

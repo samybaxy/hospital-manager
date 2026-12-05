@@ -207,6 +207,64 @@ class DoctorService extends BaseService
      * @param mixed $availability Availability data (string or array)
      * @return string JSON encoded availability
      */
+    const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
+    /**
+     * A weekly schedule as stored in hm_doctors.appointment_availability:
+     * {"monday": [{"start": "08:00", "end": "16:00"}], "saturday": [...], ...}.
+     * Days left out (or with no hours) are days off. Up to 3 sessions a day,
+     * each end after its start, sessions not overlapping.
+     *
+     * @param array|string $input
+     * @return array
+     * @throws \InvalidArgumentException with a message fit for the user
+     */
+    public static function normalizeAvailability($input)
+    {
+        if (is_string($input)) {
+            $input = json_decode($input, true);
+        }
+        if (!is_array($input)) {
+            throw new \InvalidArgumentException('Working hours must be a list of days.');
+        }
+        $out = [];
+        foreach ($input as $day => $sessions) {
+            $day = strtolower((string) $day);
+            if (!in_array($day, self::WEEKDAYS, true)) {
+                throw new \InvalidArgumentException("Unknown day: {$day}.");
+            }
+            if (empty($sessions)) {
+                continue; // day off
+            }
+            if (!is_array($sessions) || count($sessions) > 3) {
+                throw new \InvalidArgumentException('Up to 3 sessions a day.');
+            }
+            $clean = [];
+            foreach ($sessions as $session) {
+                $start = substr((string) ($session['start'] ?? ''), 0, 5);
+                $end = substr((string) ($session['end'] ?? ''), 0, 5);
+                if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $start) || !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $end)) {
+                    throw new \InvalidArgumentException('Times must look like 08:00 or 16:30.');
+                }
+                if ($end <= $start) {
+                    throw new \InvalidArgumentException(ucfirst($day) . ': the end time must be after the start time.');
+                }
+                $clean[] = ['start' => $start, 'end' => $end];
+            }
+            usort($clean, function ($a, $b) { return strcmp($a['start'], $b['start']); });
+            for ($i = 1; $i < count($clean); $i++) {
+                if ($clean[$i]['start'] < $clean[$i - 1]['end']) {
+                    throw new \InvalidArgumentException(ucfirst($day) . ': sessions overlap.');
+                }
+            }
+            $out[$day] = $clean;
+        }
+        if (!$out) {
+            throw new \InvalidArgumentException('Choose at least one working day.');
+        }
+        return $out;
+    }
+
     public static function formatAppointmentAvailability($availability)
     {
         if (is_string($availability)) {

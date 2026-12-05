@@ -7,6 +7,7 @@ import Modal from '../components/Modal';
 import StatusMessage from '../components/StatusMessage';
 import { api } from '../services/apiService';
 import authService from '../services/authService';
+import DoctorWorkingHours from '../components/DoctorWorkingHours';
 
 const Profile = () => {
   const { user, updateUser } = useAuth();
@@ -675,6 +676,13 @@ const Profile = () => {
             </Card>
           )}
         </div>
+
+        {/* Doctors: weekly working hours (what the OPD and patients can book) */}
+        {isDoctor() && profileData && (
+          <div id="working-hours">
+            <DoctorWorkingHours initial={profileData.appointment_availability} />
+          </div>
+        )}
       </div>
 
       {/* Password Change Modal */}

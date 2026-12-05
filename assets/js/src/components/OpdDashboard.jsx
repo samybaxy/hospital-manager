@@ -143,7 +143,10 @@ const OpdDashboard = () => {
                         <span className="w-16 shrink-0 text-sm font-semibold text-gray-700">{time12(a.appointment_time)}</span>
                         <span className="min-w-0 flex-1">
                           <span className="block font-medium truncate">{a.patient_name || 'Unknown patient'}</span>
-                          <span className="block text-sm text-gray-600 truncate">Dr. {a.doctor_name}{a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}</span>
+                          <span className="block text-sm text-gray-600 truncate">
+                            Dr. {a.doctor_name}{a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}
+                            {a.doctor_away && <span className="ml-1 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-800">Doctor away</span>}
+                          </span>
                           {a.reason && <span className="block text-xs text-gray-500 truncate">{a.reason}</span>}
                         </span>
                         <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${st.className}`}>{st.label}</span>
@@ -157,7 +160,7 @@ const OpdDashboard = () => {
         </div>
 
         <Card title="Doctors Today">
-          <p className="text-xs text-gray-500 pb-2">Least busy first. Book a patient with a doctor to spread the load.</p>
+          <p className="text-xs text-gray-500 pb-2">Available doctors first, least busy at the top. Book a patient with a doctor to spread the load.</p>
           {!data ? (
             <p className="py-6 text-center text-gray-500">Loading…</p>
           ) : data.doctors.length === 0 ? (
@@ -167,10 +170,17 @@ const OpdDashboard = () => {
               {(allDoctors ? data.doctors : data.doctors.slice(0, 8)).map((d) => (
                 <li key={d.ID} className="flex items-center gap-3 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium break-words">Dr. {d.name}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 font-medium break-words">
+                      <span className={`inline-block size-2 rounded-full ${d.doctor_away ? 'bg-amber-500' : 'bg-green-500'}`} aria-hidden="true"></span>
+                      Dr. {d.name}
+                      {d.doctor_away && <span className="rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-800">Away</span>}
+                    </span>
                     <span className="block text-xs text-gray-500 truncate">
                       {d.specialty ? `${d.specialty} · ` : ''}{d.today_count} today{d.waiting_count ? `, ${d.waiting_count} waiting` : ''}
                     </span>
+                    {d.doctor_away && d.doctor_presence && d.doctor_presence.note && (
+                      <span className="block text-xs text-amber-800 break-words">{d.doctor_presence.note}</span>
+                    )}
                   </span>
                   {hasAccess('book_appointments') && (
                     <Link to={`/appointments/new?doctor_id=${d.ID}`} className="shrink-0">
