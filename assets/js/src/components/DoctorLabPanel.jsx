@@ -80,7 +80,7 @@ const DoctorLabPanel = ({ summary, loading }) => {
             <Link to="/lab-investigations?mine=1">
               <Button variant="outline" className="w-full text-sm justify-center min-h-11">All my lab requests</Button>
             </Link>
-            <Link to="/appointments?status=completed">
+            <Link to="/consultations?tab=completed">
               <Button variant="secondary" className="w-full text-sm justify-center min-h-11">My consultations</Button>
             </Link>
           </div>

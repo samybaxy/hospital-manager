@@ -306,6 +306,13 @@ class AccessPolicy
             $flags['doctors'] = false;
         }
 
+        // Doctors don't get the hospital-wide Appointments menu and pages; they have
+        // "My Consultations" (/consultations), their own appointments only
+        $flags['my_consultations'] = $is_doctor_only;
+        if ($is_doctor_only) {
+            $flags['appointments'] = false;
+        }
+
         return $flags;
     }
 

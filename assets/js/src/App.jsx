@@ -31,6 +31,7 @@ import PasswordResetConfirm from './pages/PasswordResetConfirm';
 import LabInvestigations from './pages/LabInvestigations';
 import Visitations from './pages/visitations/Visitations';
 import AddVisit from './pages/visitations/AddVisit';
+import MyConsultations from './pages/appointments/MyConsultations';
 import EditVisit from './pages/visitations/EditVisit';
 import ViewVisitDetails from './pages/visitations/ViewVisitDetails';
 import Chat from './pages/Chat';
@@ -118,6 +119,12 @@ const AppRoutes = () => {
         <Route path="/doctors/:doctorId" element={
           <ProtectedRoute routeName="doctors">
             <DoctorDetails />
+          </ProtectedRoute>
+        } />
+        {/* Doctors: their own appointments (they don't get the Appointments pages) */}
+        <Route path="/consultations" element={
+          <ProtectedRoute routeName="my_consultations">
+            <MyConsultations />
           </ProtectedRoute>
         } />
         <Route path="/appointments" element={

@@ -265,7 +265,7 @@ const ViewVisitDetails = () => {
             </Button>
             )}
             
-            {visit.appointment_id && (
+            {visit.appointment_id && hasAccess('appointments') && (
               <Button
                 variant="secondary"
                 className="w-full"

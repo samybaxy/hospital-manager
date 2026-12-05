@@ -15,8 +15,10 @@ const inputClass =
  * New request: pass visitationId (patient and doctor come from the visit).
  * Edit: pass investigation; one test per request, and a reason is asked for, since
  * every change is logged and the lab is told.
+ * Embedded (inside the consultation form): no form element or buttons; every change
+ * is reported through onChange and the parent sends it once the visit is saved.
  */
-const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, onCancel, loading = false }) => {
+const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, onCancel, loading = false, embedded = false, onChange = null }) => {
   const editing = !!investigation;
 
   const [catalogue, setCatalogue] = useState({ categories: [], tests: [] });
@@ -63,6 +65,17 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
       setSelected([{ name: investigation.test_type, code: '', sample_type: investigation.sample_type || '' }]);
     }
   }, [investigation]);
+
+  // Embedded: the parent holds the request and sends it after saving the visit
+  useEffect(() => {
+    if (!embedded || !onChange) return;
+    onChange({
+      tests: selected.map((s) => ({ test_type: s.name, sample_type: s.sample_type })),
+      priority,
+      provisional_diagnosis: diagnosis.trim(),
+      request_notes: notes,
+    });
+  }, [embedded, onChange, selected, priority, diagnosis, notes]);
 
   const visibleTests = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -116,8 +129,9 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
 
   const patientName = investigation?.patient_name || visit?.patient_name || '';
 
+  const Wrapper = embedded ? 'div' : 'form';
   return (
-    <form onSubmit={submit} className="space-y-5">
+    <Wrapper {...(embedded ? {} : { onSubmit: submit })} className="space-y-5">
       {patientName && (
         <div className="rounded-md bg-gray-50 border border-gray-200 p-3 text-sm">
           <span className="text-gray-500">Patient:</span>{' '}
@@ -129,7 +143,7 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
       {/* Tests */}
       <section>
         <h3 className="text-sm font-semibold text-gray-900 mb-2">
-          {editing ? 'Test' : 'Tests'} <span className="text-red-500">*</span>
+          {editing ? 'Test' : 'Tests'} {!embedded && <span className="text-red-500">*</span>}
         </h3>
         {catalogueError && <p className="mb-2 text-sm text-red-600">{catalogueError}</p>}
         <div className="flex flex-col sm:flex-row gap-2 mb-3">
@@ -145,6 +159,7 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
             placeholder="Find a test, e.g. FBC or malaria"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (embedded && e.key === 'Enter') e.preventDefault(); }}
             aria-label="Find a test"
           />
         </div>
@@ -207,7 +222,7 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
                 priority === p.value ? 'border-primary-600 bg-primary-50 text-primary-800' : 'border-gray-300 text-gray-700'
               }`}
             >
-              <input type="radio" name="priority" value={p.value} checked={priority === p.value} onChange={() => setPriority(p.value)} className="sr-only" />
+              <input type="radio" name={embedded ? 'lab_priority' : 'priority'} value={p.value} checked={priority === p.value} onChange={() => setPriority(p.value)} className="sr-only" />
               {p.label}
             </label>
           ))}
@@ -218,9 +233,9 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
       {/* Clinical information the lab sees */}
       <div>
         <label htmlFor="lab-diagnosis" className="block text-sm font-semibold text-gray-900 mb-1">
-          Provisional diagnosis <span className="text-red-500">*</span>
+          Provisional diagnosis {embedded ? <span className="font-normal text-gray-500">(for the lab)</span> : <span className="text-red-500">*</span>}
         </label>
-        <textarea id="lab-diagnosis" rows={2} className={inputClass} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="e.g. Suspected malaria" />
+        <textarea id="lab-diagnosis" rows={2} className={inputClass} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder={embedded ? 'Leave blank to use the diagnosis above' : 'e.g. Suspected malaria'} />
         {errors.diagnosis && <p className="mt-1 text-sm text-red-600">{errors.diagnosis}</p>}
       </div>
       <div>
@@ -237,6 +252,7 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
         </div>
       )}
 
+      {!embedded && (
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end pt-2">
         <Button type="button" variant="secondary" onClick={onCancel} disabled={loading} className="w-full sm:w-auto justify-center">
           Cancel
@@ -245,7 +261,8 @@ const LabRequestForm = ({ investigation = null, visitationId = null, onSubmit, o
           {loading ? 'Saving…' : editing ? 'Save changes' : selected.length > 1 ? `Send ${selected.length} tests to the lab` : 'Send to the lab'}
         </Button>
       </div>
-    </form>
+      )}
+    </Wrapper>
   );
 };
 

@@ -31,7 +31,9 @@ const VisitForm = ({
   subtitle,
   loading = false,
   error = null,
-  isEditMode = false
+  isEditMode = false,
+  validate = null, // (formData) => error message or null, checked before onSubmit
+  children = null, // extra sections inside the form, above the buttons (e.g. lab tests)
 }) => {
     console.log('VisitForm rendered with initialData:', initialData);
   // Initialize form data with empty strings to avoid null values in form controls
@@ -279,6 +281,12 @@ const VisitForm = ({
     // Validate required fields
     if (!formData.patient_id || !formData.doctor_id || !formData.date || !formData.time) {
       setDataError('Please fill in all required fields (Patient, Doctor, Date, and Time)');
+      return;
+    }
+
+    const extraError = validate ? validate(formData) : null;
+    if (extraError) {
+      setDataError(extraError);
       return;
     }
 
@@ -566,6 +574,8 @@ const VisitForm = ({
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
           </div>
+
+          {children}
 
           {/* Form Actions */}
           {/* Phones: full-width buttons, primary on top */}

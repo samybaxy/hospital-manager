@@ -2,10 +2,39 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/apiService';
 
-const POLL_MS = 30000;
+const POLL_MS = 15000;
 
 /**
- * Header bell with the unread count. Checks every 30 seconds (and when the tab
+ * A short two-note chime for new notifications. Browsers only allow sound after
+ * the user has interacted with the page, so this fails silently before that.
+ */
+let audioCtx = null;
+const ping = () => {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audioCtx = audioCtx || new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    [[880, 0], [1320, 0.16]].forEach(([freq, at]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, now + at);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.3);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now + at);
+      osc.stop(now + at + 0.32);
+    });
+  } catch (e) {
+    // No sound available: the toast and badge still show
+  }
+};
+
+/**
+ * Header bell with the unread count. Checks every 15 seconds (and when the tab
  * comes back into view); when new notifications arrive it shows the newest one
  * as a toast (kept until dismissed, so a doctor with a patient doesn't miss it) and fires a "hm:new-notifications" window event, which the doctor's
  * dashboard uses to refresh its appointments.
@@ -21,10 +50,11 @@ const NotificationBell = () => {
       const next = Number((data && data.count) || 0);
       if (last.current !== null && next > last.current) {
         window.dispatchEvent(new CustomEvent('hm:new-notifications', { detail: { count: next } }));
+        ping();
         try {
           const { data: list } = await api.get('/notifications', { page: 1, per_page: 1 });
           const newest = list && list.data && list.data[0];
-          if (newest) setToast({ title: newest.title || 'New notification', message: newest.message || '' });
+          if (newest) setToast({ title: newest.title || 'New notification', message: newest.message || '', type: newest.type, ref: newest.reference_id });
         } catch (e) {
           setToast({ title: 'New notification', message: '' });
         }
@@ -78,9 +108,15 @@ const NotificationBell = () => {
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-gray-900">{toast.title}</p>
               {toast.message && <p className="mt-1 text-sm text-gray-700 break-words">{toast.message}</p>}
-              <Link to="/notifications" onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
-                View notifications
-              </Link>
+              {String(toast.type || '').startsWith('lab_') && toast.ref ? (
+                <Link to={`/lab-investigations?view=${toast.ref}`} onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
+                  {toast.type === 'lab_request' ? 'Open the request' : 'Open the report'}
+                </Link>
+              ) : (
+                <Link to="/notifications" onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
+                  View notifications
+                </Link>
+              )}
             </div>
             <button
               type="button"

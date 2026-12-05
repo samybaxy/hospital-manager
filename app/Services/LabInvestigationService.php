@@ -161,6 +161,9 @@ class LabInvestigationService extends BaseService
                 'current_page' => $page,
                 'per_page' => $per_page,
             ],
+            // Newest request ID overall (whatever the filters): the lab page marks
+            // requests above the value it first saw as "New"
+            'latest_id' => (int) $wpdb->get_var("SELECT MAX(ID) FROM {$table}"),
             'filters' => [
                 'date_from' => $from,
                 'date_to' => $to,

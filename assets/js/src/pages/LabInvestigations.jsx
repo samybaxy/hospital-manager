@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Card from '../components/Card';
 import Button from '../components/Button';
@@ -123,10 +123,14 @@ const LabInvestigations = () => {
 
   const showStatusMessage = (message, type = 'success') => setStatusMessage({ message, type, show: true });
 
-  const fetchInvestigations = useCallback(async (page = 1) => {
+  // Requests that arrived while the page was open get a "New" badge: anything with
+  // an ID above the newest one when the page opened (wherever it sorts)
+  const [baselineId, setBaselineId] = useState(null);
+
+  const fetchInvestigations = useCallback(async (page = 1, quiet = false) => {
     if (statusFilter === null) return;
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       const params = { page, per_page: perPage };
       if (debouncedSearch) params.search = debouncedSearch;
       if (statusFilter && statusFilter !== 'all') params.status = statusFilter;
@@ -137,6 +141,8 @@ const LabInvestigations = () => {
 
       const { data: payload } = await api.get('/lab-investigations', params);
       const rows = (payload && payload.data) || [];
+      const latest = Number((payload && payload.latest_id) || 0);
+      setBaselineId((prev) => (prev === null ? latest : prev));
       setInvestigations(rows);
       const pagination = (payload && payload.pagination) || {};
       setTotalPages(pagination.total_pages || 1);
@@ -153,6 +159,20 @@ const LabInvestigations = () => {
 
   useEffect(() => {
     fetchInvestigations(1);
+  }, [fetchInvestigations]);
+
+  // Live: a new notification (e.g. a doctor's request reaching the lab) refreshes the
+  // list in place, and so does a quiet check every 30 seconds
+  const pageRef = useRef(1);
+  pageRef.current = currentPage;
+  useEffect(() => {
+    const refresh = () => fetchInvestigations(pageRef.current, true);
+    window.addEventListener('hm:new-notifications', refresh);
+    const id = setInterval(() => document.visibilityState === 'visible' && refresh(), 30000);
+    return () => {
+      window.removeEventListener('hm:new-notifications', refresh);
+      clearInterval(id);
+    };
   }, [fetchInvestigations]);
 
   // ?action=add&visitation_id=… (from a visit) and ?view=ID (from a notification)
@@ -281,6 +301,9 @@ const LabInvestigations = () => {
         return (
           <div className="text-sm text-gray-900 whitespace-nowrap">
             {formatDate(lab.created_at)}
+            {baselineId !== null && Number(lab.ID) > baselineId && (
+              <span className="ml-1 rounded-full bg-blue-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">New</span>
+            )}
             {lab.doctor_name && (
               <div className="text-xs text-gray-500">
                 by Dr {lab.doctor_name}
@@ -338,7 +361,7 @@ const LabInvestigations = () => {
       meta: { headerAlign: 'text-center', cardLabel: 'Actions' },
       size: 220,
     },
-  ], [userIsPatient, isLab, canEnterResults, canChangeLabRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  ], [userIsPatient, isLab, canEnterResults, canChangeLabRequest, baselineId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changePage = (page) => fetchInvestigations(Math.min(Math.max(page, 1), totalPages));
 

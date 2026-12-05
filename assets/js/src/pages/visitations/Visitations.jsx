@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import StatusMessage from '../../components/StatusMessage';
@@ -21,7 +21,11 @@ const Visitations = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortField, setSortField] = useState('date');
   const [sortOrder, setSortOrder] = useState('desc');
-  const [successMessage, setSuccessMessage] = useState('');
+  // A message passed in the route (#/visitations?success=…) is shown from the first render,
+  // so the "loaded" notice doesn't replace it
+  const [successMessage, setSuccessMessage] = useState(
+    () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('success') || ''
+  );
   const [manualFetchRequested, setManualFetchRequested] = useState(false);
   
   // Use a ref to track if this is the first render
@@ -30,6 +34,7 @@ const Visitations = () => {
   const { hasAccess, role, canEditVisit: canEditVisitRecord, canRequestLabsForVisit } = useUserAccess();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   // Check access permission
   if (!hasAccess('visitations')) {
@@ -102,20 +107,19 @@ const Visitations = () => {
 
   // Extract URL parameters for messages - this needs to run to catch navigation changes
   // like coming back from EditVisit
+  // The app uses hash routing, so the message is in the route's query (#/visitations?success=…)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(location.search);
     const successParam = params.get('success');
     
     if (successParam) {
-      console.log('Found success message in URL:', decodeURIComponent(successParam));
-      setSuccessMessage(decodeURIComponent(successParam));
-      
-      // Clear success parameter from URL without page reload
-      const newUrl = window.location.pathname + 
-        window.location.search.replace(/[&?]success=[^&]+/, '').replace(/\?$/, '');
-      window.history.replaceState({}, document.title, newUrl);
+      setSuccessMessage(successParam);
+      // Drop it from the address so a refresh doesn't show it again
+      params.delete('success');
+      const rest = params.toString();
+      navigate(`/visitations${rest ? `?${rest}` : ''}`, { replace: true });
     }
-  }, []);
+  }, [location.search, navigate]);
 
   useEffect(() => {
     // Only fetch on first render or if manual fetch was requested
@@ -370,7 +374,7 @@ const Visitations = () => {
         <StatusMessage 
           type="success"
           message={successMessage}
-          duration={5000}
+          duration={8000}
           onDismiss={() => setSuccessMessage('')}
         />
       </div>

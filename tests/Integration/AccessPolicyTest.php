@@ -240,6 +240,21 @@ class AccessPolicyTest extends TestCase
         $this->assertArrayNotHasKey('doctors', $nurse);
     }
 
+    public function test_doctors_have_my_consultations_instead_of_appointments()
+    {
+        $doctor = AccessPolicy::accessFlags(get_user_by('id', $this->users['doctor']));
+        $this->assertFalse($doctor['appointments'], 'no Appointments menu or pages');
+        $this->assertTrue($doctor['my_consultations']);
+        // The list behind My Consultations still works (the API scopes it to them)
+        $this->assertAllowed('doctor', 'GET', '/appointments');
+
+        foreach (['hospital_nurse', 'hospital_staff', 'administrator'] as $role) {
+            $flags = AccessPolicy::accessFlags(get_user_by('id', $this->users[$role]));
+            $this->assertFalse($flags['my_consultations'], $role);
+            $this->assertArrayNotHasKey('appointments', $flags, "{$role} keeps the role's Appointments access");
+        }
+    }
+
     public function test_who_can_request_labs_and_enter_results()
     {
         $lab = $this->createTestLabInvestigation(['patient_id' => $this->other_patient, 'doctor_id' => $this->doctor, 'visitation_id' => $this->other_visit])->ID;

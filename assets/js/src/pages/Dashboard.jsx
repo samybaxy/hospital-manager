@@ -7,6 +7,7 @@ import { useUserAccess } from '../hooks/useUserAccess';
 import DoctorLabPanel from '../components/DoctorLabPanel';
 import OpdDashboard from '../components/OpdDashboard';
 import PresenceToggle from '../components/PresenceToggle';
+import DoctorAppointmentRow from '../components/DoctorAppointmentRow';
 
 const EMPTY_INVENTORY = {
   total_items: 0,
@@ -250,12 +251,12 @@ const StandardDashboard = () => {
                   <span className="block text-xs sm:text-sm text-gray-500 truncate">My patients</span>
                   <span className="block text-xs text-gray-400 truncate">booked or seen</span>
                 </div>
-                <div className="bg-white p-3 rounded shadow-sm text-center min-w-0">
+                <Link to="/consultations?tab=upcoming" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
                   <span className="block text-xl sm:text-2xl font-bold truncate">{stats.appointments}</span>
                   <span className="block text-xs sm:text-sm text-gray-500 truncate">My appointments</span>
                   <span className="block text-xs text-gray-400 truncate">upcoming</span>
-                </div>
-                <Link to="/appointments?status=completed" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
+                </Link>
+                <Link to="/consultations?tab=completed" className="block bg-white p-3 rounded shadow-sm text-center min-w-0 hover:ring-2 hover:ring-primary-300">
                   <span className="block text-xl sm:text-2xl font-bold truncate">{doctorSummary ? doctorSummary.consultations_count : 0}</span>
                   <span className="block text-xs sm:text-sm text-gray-500 truncate">My consultations</span>
                   {doctorSummary && (
@@ -398,6 +399,12 @@ const StandardDashboard = () => {
               <div className="flex justify-center p-6">
                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500"></div>
               </div>
+            ) : doctorView && upcomingAppointments.length > 0 ? (
+              <ul className="divide-y divide-gray-100">
+                {upcomingAppointments.map((appointment) => (
+                  <DoctorAppointmentRow key={appointment.ID} appointment={appointment} returnPath="/" />
+                ))}
+              </ul>
             ) : upcomingAppointments.length > 0 ? (
               <div className="divide-y divide-gray-100">
                 {upcomingAppointments.map((appointment) => (

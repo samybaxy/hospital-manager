@@ -37,7 +37,7 @@ const PatientDetails = () => {
   const { hasAccess } = useUserAccess();
   // Without the patient list (doctors), "back" goes where they came from
   const fallbackBack = fromAppointment
-    ? { to: fromAppointment.returnPath || '/', label: fromAppointment.returnPath ? 'Back to Consultations' : 'Back to Dashboard' }
+    ? { to: fromAppointment.returnPath || '/', label: fromAppointment.returnPath && fromAppointment.returnPath !== '/' ? 'Back to My Consultations' : 'Back to Dashboard' }
     : hasAccess('patients')
       ? { to: '/patients', label: 'Back to Patients' }
       : { to: '/', label: 'Back to Dashboard' };

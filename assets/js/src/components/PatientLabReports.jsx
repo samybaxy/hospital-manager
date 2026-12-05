@@ -1,6 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/apiService';
+import Button from './Button';
+import Modal from './Modal';
+import LabRequestForm from './LabRequestForm';
+import laboratoryService from '../services/laboratoryService';
+import { useUserAccess } from '../hooks/useUserAccess';
 import { formatDateTime, STATUS_LABELS, OUTSTANDING, FLAG_STYLES, resultParameters } from '../utils/labUtils';
 
 const RESULTED = ['completed', 'verified'];
@@ -13,36 +18,167 @@ const statusBadge = (lab) => {
   return { label: 'Normal', className: 'bg-green-100 text-green-800' };
 };
 
+const visitLabel = (v) => {
+  const when = [v.date, v.time ? String(v.time).slice(0, 5) : ''].filter(Boolean).join(' ');
+  const dx = v.diagnosis ? ` · ${String(v.diagnosis).slice(0, 60)}` : '';
+  return `Visit #${v.ID}${when ? ` of ${when}` : ''}${dx}`;
+};
+
 /**
- * Every lab request for one patient, newest first, with the results inline.
- * The API decides what the viewer may see (doctors: patients booked with them).
+ * Ask the lab for tests from the patient's Lab Reports tab. A request belongs to a
+ * visit, so the doctor picks one (their latest is chosen); with no visit yet they
+ * are sent to Record Consultation, where tests can be ordered too.
  */
-const PatientLabReports = ({ patientId }) => {
-  const [labs, setLabs] = useState(null);
+const RequestLabTestsModal = ({ patientId, isOpen, onClose, onSent }) => {
+  const { hasAccess, getDoctorId } = useUserAccess();
+  const ownOnly = hasAccess('own_lab_requests_only');
+  const myDoctorId = getDoctorId();
+  const [visits, setVisits] = useState(null);
+  const [visitId, setVisitId] = useState('');
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (!isOpen) return undefined;
     let alive = true;
-    setLabs(null);
+    setVisits(null);
     setError(null);
-    api.get('/lab-investigations', { patient_id: patientId, per_page: 100 })
-      .then(({ data }) => alive && setLabs((data && data.data) || []))
-      .catch(() => alive && setError('Could not load this patient\'s lab reports.'));
+    api.get(`/patients/${patientId}/visitations`)
+      .then(({ data }) => {
+        if (!alive) return;
+        let list = (data && (Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : data.data && data.data.items)) || [];
+        if (ownOnly && myDoctorId) list = list.filter((v) => String(v.doctor_id) === String(myDoctorId));
+        list = [...list].sort((a, b) => `${b.date} ${b.time || ''}`.localeCompare(`${a.date} ${a.time || ''}`));
+        setVisits(list);
+        setVisitId(list.length ? String(list[0].ID) : '');
+      })
+      .catch(() => alive && setError('Could not load this patient\'s visits.'));
     return () => { alive = false; };
-  }, [patientId]);
+  }, [isOpen, patientId, ownOnly, myDoctorId]);
 
-  if (error) return <p className="py-6 text-center text-red-600">{error}</p>;
-  if (!labs) {
-    return (
-      <div className="py-8 text-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500 mx-auto"></div>
-        <p className="mt-2 text-gray-600">Loading lab reports...</p>
-      </div>
-    );
-  }
-  if (!labs.length) return <p className="py-8 text-center text-gray-500">No lab tests have been requested for this patient.</p>;
+  const submit = async (payload) => {
+    setSending(true);
+    setError(null);
+    try {
+      const response = await laboratoryService.createInvestigation({ ...payload, visitation_id: Number(visitId) });
+      onSent((response && response.message) || 'Lab request sent to the lab');
+    } catch (err) {
+      setError((err.response && err.response.data && err.response.data.message) || 'Could not send the request to the lab');
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
+    <Modal isOpen={isOpen} onClose={onClose} title="Request lab tests" size="xl">
+      {error && <div className="mb-4 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800" role="alert">{error}</div>}
+      {!visits ? (
+        !error && <p className="py-6 text-center text-gray-500">Loading visits…</p>
+      ) : visits.length === 0 ? (
+        <div className="py-4 text-center space-y-3">
+          <p className="text-sm text-gray-600">
+            Lab tests are requested as part of a consultation, and {ownOnly ? 'you have not recorded one' : 'none has been recorded'} for this patient yet.
+          </p>
+          {hasAccess('add_visitation') && (
+            <Link to={`/visitations/new/${patientId}`} onClick={onClose}>
+              <Button variant="primary">Record a consultation and order tests</Button>
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <div>
+            <label htmlFor="lab-visit" className="block text-sm font-semibold text-gray-900 mb-1">For which consultation?</label>
+            <select
+              id="lab-visit"
+              className="w-full min-h-11 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm"
+              value={visitId}
+              onChange={(e) => setVisitId(e.target.value)}
+            >
+              {visits.map((v) => <option key={v.ID} value={v.ID}>{visitLabel(v)}</option>)}
+            </select>
+            <p className="mt-1 text-xs text-gray-500">Your most recent consultation is chosen. The lab is notified as soon as you send.</p>
+          </div>
+          <LabRequestForm key={visitId} visitationId={Number(visitId)} onSubmit={submit} onCancel={onClose} loading={sending} />
+        </div>
+      )}
+    </Modal>
+  );
+};
+
+/**
+ * Every lab request for one patient, newest first, with the results inline.
+ * The API decides what the viewer may see (doctors: patients booked with them).
+ * Doctors can request more tests from here; the list refreshes when results arrive.
+ */
+const PatientLabReports = ({ patientId }) => {
+  const { hasAccess } = useUserAccess();
+  const canRequest = hasAccess('request_lab_investigations');
+  const [labs, setLabs] = useState(null);
+  const [error, setError] = useState(null);
+  const [requesting, setRequesting] = useState(false);
+  const [sent, setSent] = useState(null);
+
+  const load = useCallback((quiet = false) => {
+    if (!quiet) {
+      setLabs(null);
+      setError(null);
+    }
+    return api.get('/lab-investigations', { patient_id: patientId, per_page: 100 })
+      .then(({ data }) => setLabs((data && data.data) || []))
+      .catch(() => !quiet && setError('Could not load this patient\'s lab reports.'));
+  }, [patientId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // New notifications (e.g. results from the lab) refresh the list in place
+  useEffect(() => {
+    const refresh = () => load(true);
+    window.addEventListener('hm:new-notifications', refresh);
+    return () => window.removeEventListener('hm:new-notifications', refresh);
+  }, [load]);
+
+  const header = (
+    <>
+      {canRequest && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+          <p className="text-sm text-gray-600">Results appear here as soon as the lab reports them.</p>
+          <Button variant="primary" onClick={() => { setSent(null); setRequesting(true); }}>+ Request lab tests</Button>
+        </div>
+      )}
+      {sent && (
+        <div className="mt-3 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800" role="status">
+          {sent}. The lab has been notified.
+        </div>
+      )}
+      {canRequest && (
+        <RequestLabTestsModal
+          patientId={patientId}
+          isOpen={requesting}
+          onClose={() => setRequesting(false)}
+          onSent={(message) => { setRequesting(false); setSent(message); load(true); }}
+        />
+      )}
+    </>
+  );
+
+  if (error) return <>{header}<p className="py-6 text-center text-red-600">{error}</p></>;
+  if (!labs) {
+    return (
+      <>
+        {header}
+        <div className="py-8 text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500 mx-auto"></div>
+          <p className="mt-2 text-gray-600">Loading lab reports...</p>
+        </div>
+      </>
+    );
+  }
+  if (!labs.length) return <>{header}<p className="py-8 text-center text-gray-500">No lab tests have been requested for this patient.</p></>;
+
+  return (
+    <>
+    {header}
     <ul className="divide-y divide-gray-100">
       {labs.map((lab) => {
         const badge = statusBadge(lab);
@@ -104,6 +240,7 @@ const PatientLabReports = ({ patientId }) => {
         );
       })}
     </ul>
+    </>
   );
 };
 
