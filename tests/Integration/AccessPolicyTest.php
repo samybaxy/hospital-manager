@@ -222,6 +222,24 @@ class AccessPolicyTest extends TestCase
         $this->assertAllowed('administrator', 'DELETE', "/visitations/{$this->other_visit}");
     }
 
+    /** The OPD (hospital_staff) registers and books: no lab work, no doctor directory. */
+    public function test_hospital_staff_have_no_lab_or_doctor_pages()
+    {
+        $lab = $this->createTestLabInvestigation(['patient_id' => $this->other_patient, 'doctor_id' => $this->doctor, 'visitation_id' => $this->other_visit])->ID;
+
+        $this->assertDenied('hospital_staff', 'GET', '/lab-investigations');
+        $this->assertDenied('hospital_staff', 'GET', "/lab-investigations/{$lab}");
+        $this->assertAllowed('hospital_nurse', 'GET', "/lab-investigations/{$lab}");
+
+        $staff = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_staff']));
+        $this->assertFalse($staff['lab_dashboard']);
+        $this->assertFalse($staff['doctors']);
+        $this->assertTrue($staff['patients'], 'still registers and finds patients');
+        $nurse = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']));
+        $this->assertTrue($nurse['lab_dashboard']);
+        $this->assertArrayNotHasKey('doctors', $nurse);
+    }
+
     public function test_who_can_request_labs_and_enter_results()
     {
         $lab = $this->createTestLabInvestigation(['patient_id' => $this->other_patient, 'doctor_id' => $this->doctor, 'visitation_id' => $this->other_visit])->ID;

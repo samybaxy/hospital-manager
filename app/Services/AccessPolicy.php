@@ -67,8 +67,9 @@ class AccessPolicy
         // gives lab-only users nothing more.
         // Doctors: their own requests and the labs of patients in their appointment
         // schedule; LabInvestigationService scopes the list.
+        // Not hospital_staff: the OPD registers and books, it doesn't read lab work.
         'view_lab_investigations' => [
-            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse',
             'lab_tech', self::OWN,
         ],
 
@@ -297,8 +298,11 @@ class AccessPolicy
         // Hospital staff run the outpatient department: their dashboard is the OPD
         $flags['opd_dashboard'] = $user && in_array('hospital_staff', (array) $user->roles, true);
 
-        // Doctors don't get the doctor directory (menu and page)
-        if ($is_doctor_only) {
+        // Doctors and OPD staff don't get the doctor directory (menu and page); the OPD
+        // picks doctors from its own dashboard and booking page
+        $roles = (array) ($user ? $user->roles : []);
+        $opd_only = in_array('hospital_staff', $roles, true) && !array_intersect($roles, ['administrator', 'developer']);
+        if ($is_doctor_only || $opd_only) {
             $flags['doctors'] = false;
         }
 

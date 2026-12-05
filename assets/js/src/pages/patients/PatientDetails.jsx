@@ -332,6 +332,7 @@ const PatientDetails = () => {
           >
             Medical History
           </button>
+          {hasAccess('lab_dashboard') && (
           <button
             className={`shrink-0 min-h-11 py-2 px-4 border-b-2 font-medium text-sm whitespace-nowrap ${
               activeTab === 'labs'
@@ -342,6 +343,7 @@ const PatientDetails = () => {
           >
             Lab Reports
           </button>
+          )}
         </nav>
       </div>
 
@@ -578,7 +580,7 @@ const PatientDetails = () => {
       )}
 
       {/* Lab Reports Tab */}
-      {activeTab === 'labs' && (
+      {activeTab === 'labs' && hasAccess('lab_dashboard') && (
         <Card title="Lab Reports">
           <PatientLabReports patientId={patientId} />
         </Card>
