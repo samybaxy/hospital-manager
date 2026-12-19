@@ -9,6 +9,7 @@ import { api } from '../../services/apiService';
 // Removed unused imports
 import { useAuth } from '../../context/AuthContext';
 import { useUserAccess } from '../../hooks/useUserAccess';
+import { cancelEmailNote } from '../../utils/cancelEmailNote';
 
 const Appointments = () => {
   const { user, loading: authLoading } = useAuth();
@@ -142,10 +143,11 @@ const Appointments = () => {
 
     try {
       // Include cancellation reason in the update - use api directly
-      await api.put(`/appointments/${cancellationState.appointmentId}`, { 
+      const { data } = await api.put(`/appointments/${cancellationState.appointmentId}`, { 
         status: 'cancelled',
         notes: cancellationState.reason || 'No reason provided'
       });
+      setSuccessMessage(`Appointment cancelled.${cancelEmailNote(data, role)}`);
       
       // Refresh the appointments list
       fetchAppointments();

@@ -5,6 +5,7 @@ import Button from '../../components/Button';
 import { api } from '../../services/apiService';
 import { useAuth } from '../../context/AuthContext';
 import { useUserAccess } from '../../hooks/useUserAccess';
+import { cancelEmailNote } from '../../utils/cancelEmailNote';
 
 // Helper functions for formatting dates and times
 const formatDate = (dateString) => {
@@ -127,13 +128,14 @@ const AppointmentView = () => {
     
     try {
       setIsLoading(true);
-      await api.put(`/appointments/${appointmentId}`, { status: 'cancelled' });
-      setSuccessMessage('Appointment cancelled successfully');
+      const { data } = await api.put(`/appointments/${appointmentId}`, { status: 'cancelled' });
+      const note = cancelEmailNote(data, role);
+      setSuccessMessage(`Appointment cancelled.${note}`);
       
-      // Redirect to the source page after short delay
+      // Redirect to the source page after a short delay (longer when there's a note to read)
       setTimeout(() => {
         navigate(returnPath);
-      }, 2000);
+      }, note ? 4500 : 2000);
     } catch (err) {
       console.error('Error cancelling appointment:', err);
       setError(err.response?.data?.message || 'Failed to cancel appointment. Please try again.');
@@ -371,9 +373,10 @@ const AppointmentView = () => {
                   variant="secondary"
                   onClick={async () => {
                     try {
-                      await api.put(`/appointments/${appointment.ID}`, { status: 'cancelled' });
-                      setSuccessMessage('Appointment declined successfully');
-                      setTimeout(() => navigate(returnPath), 2000);
+                      const { data } = await api.put(`/appointments/${appointment.ID}`, { status: 'cancelled' });
+                      const note = cancelEmailNote(data, role);
+                      setSuccessMessage(`Appointment declined.${note}`);
+                      setTimeout(() => navigate(returnPath), note ? 4500 : 2000);
                     } catch (err) {
                       setError('Failed to decline appointment');
                     }

@@ -384,7 +384,20 @@ class AppointmentController extends BaseController
             $this->notifyStatusChange($appointment, $status, (int) $appointment_id);
         }
 
-        return new WP_REST_Response($appointment->toArray());
+        $body = $appointment->toArray();
+        // Cancelled: email the patient too (never blocks the cancellation)
+        if ($status_changed && $status === 'cancelled') {
+            $body['patient_email'] = 'failed';
+            try {
+                $body['patient_email'] = \HospitalManager\Services\MailService::sendAppointmentCancelled(
+                    (int) $appointment_id, $is_patient_own, $notes
+                );
+            } catch (\Throwable $e) {
+                error_log('Hospital Manager: cancellation email failed: ' . $e->getMessage());
+            }
+        }
+
+        return new WP_REST_Response($body);
     }
 
     private const STATUS_WORDS = [

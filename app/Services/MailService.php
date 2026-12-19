@@ -26,24 +26,9 @@ class MailService
      */
     public static function sendAppointmentBooked($appointment_id, $booked_by_staff = false)
     {
-        global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT a.ID, a.appointment_date, a.appointment_time, a.reason, a.status,
-                    p.ID AS patient_id, p.user_id AS patient_user_id, p.first_name, p.last_name, p.phone, p.gender, p.age,
-                    p.marital_status, p.address, p.city, p.state, p.hmo_designated_id,
-                    d.first_name AS doctor_first, d.last_name AS doctor_last, d.specialty, d.office
-             FROM {$wpdb->prefix}hm_appointments a
-             JOIN {$wpdb->prefix}hm_patients p ON p.ID = a.patient_id
-             LEFT JOIN {$wpdb->prefix}hm_doctors d ON d.ID = a.doctor_id
-             WHERE a.ID = %d",
-            (int) $appointment_id
-        ), ARRAY_A);
-        if (!$row || empty($row['patient_user_id'])) {
+        [$row, $user] = self::appointmentFor($appointment_id);
+        if (!$user) {
             return 'no_email'; // No portal account, so no email address on file
-        }
-        $user = get_userdata((int) $row['patient_user_id']);
-        if (!$user || !is_email($user->user_email)) {
-            return 'no_email';
         }
 
         $hospital = self::hospital();
@@ -99,6 +84,94 @@ class MailService
             . "View your appointments: {$hospital['app_url']}\n\n{$hospital['name']}\n";
 
         return self::send($user->user_email, $subject, $html, $text) ? 'sent' : 'failed';
+    }
+
+    /**
+     * The patient was told their appointment is cancelled (by the hospital or by
+     * themselves), with what was cancelled and how to book again.
+     *
+     * @return string 'sent', 'no_email' or 'failed'
+     */
+    public static function sendAppointmentCancelled($appointment_id, $by_patient = false, $note = '')
+    {
+        [$row, $user] = self::appointmentFor($appointment_id);
+        if (!$user) {
+            return 'no_email';
+        }
+
+        $hospital = self::hospital();
+        $patient = trim($row['first_name'] . ' ' . $row['last_name']);
+        $doctor = trim(($row['doctor_first'] ?? '') . ' ' . ($row['doctor_last'] ?? ''));
+        $date = date_i18n('l, j F Y', strtotime($row['appointment_date']));
+        $time = $row['appointment_time'] ? date_i18n('g:i A', strtotime($row['appointment_time'])) : '';
+        $note = trim(wp_strip_all_tags((string) $note));
+        if (strcasecmp($note, 'No reason provided') === 0) {
+            $note = ''; // The Appointments page's placeholder when no reason was typed
+        }
+
+        $details = array_filter([
+            'Date' => $date,
+            'Time' => $time,
+            'Doctor' => $doctor ? 'Dr. ' . $doctor : null,
+            'Specialty' => $row['specialty'] ?: null,
+            'Reason for visit' => $row['reason'] ?: null,
+            'Booking reference' => '#' . $row['ID'],
+            'Patient' => $patient . ' (#' . $row['patient_id'] . ')',
+            'Cancelled' => $by_patient ? 'By you' : 'By the hospital',
+            'Note' => $note !== '' ? wp_trim_words($note, 60) : null,
+        ]);
+
+        $subject = sprintf('Appointment cancelled: %s%s, %s', $doctor ? "Dr. {$doctor}, " : '', $date, $time);
+        $intro = $by_patient
+            ? "As you asked, your appointment at {$hospital['name']} has been cancelled."
+            : "We're sorry, your appointment at {$hospital['name']} has been cancelled by the hospital.";
+        $next = $by_patient
+            ? 'If you still need to see a doctor, you can book a new appointment at any time.'
+            : 'Please book a new appointment at a time that suits you, or contact us and we will help you rebook.';
+
+        $html = self::layout($hospital, 'Your appointment is cancelled', [
+            self::paragraph('Hello ' . esc_html($row['first_name'] ?: $patient) . ','),
+            self::paragraph(esc_html($intro)),
+            self::highlight($date, $time, ($doctor ? 'with Dr. ' . $doctor . ' · ' : '') . 'Cancelled', true),
+            self::table('Cancelled appointment', $details),
+            self::paragraph(esc_html($next)),
+            self::button($hospital['app_url'], 'Book a new appointment'),
+            self::paragraph('Questions? '
+                . ($hospital['phone'] ? 'Call us on ' . esc_html($hospital['phone']) . ' or sign in to the patient portal.' : 'Sign in to the patient portal or contact the front desk.'), true),
+        ]);
+
+        $text = "Hello {$patient},\n\n{$intro}\n\n"
+            . self::textTable('CANCELLED APPOINTMENT', $details) . "\n"
+            . "{$next}\n\nBook a new appointment: {$hospital['app_url']}\n\n{$hospital['name']}\n";
+
+        return self::send($user->user_email, $subject, $html, $text) ? 'sent' : 'failed';
+    }
+
+    /**
+     * The appointment with its patient and doctor, and the patient's WordPress
+     * user (null when they have no portal account or no valid email).
+     *
+     * @return array{0: ?array, 1: ?\WP_User}
+     */
+    private static function appointmentFor($appointment_id)
+    {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT a.ID, a.appointment_date, a.appointment_time, a.reason, a.status,
+                    p.ID AS patient_id, p.user_id AS patient_user_id, p.first_name, p.last_name, p.phone, p.gender, p.age,
+                    p.marital_status, p.address, p.city, p.state, p.hmo_designated_id,
+                    d.first_name AS doctor_first, d.last_name AS doctor_last, d.specialty, d.office
+             FROM {$wpdb->prefix}hm_appointments a
+             JOIN {$wpdb->prefix}hm_patients p ON p.ID = a.patient_id
+             LEFT JOIN {$wpdb->prefix}hm_doctors d ON d.ID = a.doctor_id
+             WHERE a.ID = %d",
+            (int) $appointment_id
+        ), ARRAY_A);
+        if (!$row || empty($row['patient_user_id'])) {
+            return [$row, null];
+        }
+        $user = get_userdata((int) $row['patient_user_id']);
+        return [$row, $user && is_email($user->user_email) ? $user : null];
     }
 
     /** A short sample in the same design, so an administrator can check delivery. */
@@ -216,14 +289,19 @@ class MailService
         return '<p style="margin:0 0 16px;font-size:15px;line-height:22px;color:' . ($muted ? '#6b7280' : '#111827') . ';">' . $html . '</p>';
     }
 
-    /** The date and time in large type, so it can't be missed. */
-    private static function highlight($date, $time, $with)
+    /** The date and time in large type, so it can't be missed (struck through and red when cancelled). */
+    private static function highlight($date, $time, $with, $cancelled = false)
     {
-        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">'
+        $bg = $cancelled ? '#fef2f2' : '#eff6ff';
+        $border = $cancelled ? '#fecaca' : '#bfdbfe';
+        $dark = $cancelled ? '#7f1d1d' : '#1e3a8a';
+        $main = $cancelled ? '#b91c1c' : self::BRAND;
+        $strike = $cancelled ? 'text-decoration:line-through;' : '';
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:' . $bg . ';border:1px solid ' . $border . ';border-radius:8px;">'
             . '<tr><td style="padding:16px;text-align:center;">'
-            . '<div style="font-size:18px;font-weight:bold;color:#1e3a8a;">' . esc_html($date) . '</div>'
-            . ($time ? '<div style="font-size:28px;font-weight:bold;color:' . self::BRAND . ';margin-top:4px;">' . esc_html($time) . '</div>' : '')
-            . ($with ? '<div style="font-size:15px;color:#374151;margin-top:4px;">' . esc_html($with) . '</div>' : '')
+            . '<div style="font-size:18px;font-weight:bold;color:' . $dark . ';' . $strike . '">' . esc_html($date) . '</div>'
+            . ($time ? '<div style="font-size:28px;font-weight:bold;color:' . $main . ';margin-top:4px;' . $strike . '">' . esc_html($time) . '</div>' : '')
+            . ($with ? '<div style="font-size:15px;color:' . ($cancelled ? $main : '#374151') . ';margin-top:4px;' . ($cancelled ? 'font-weight:bold;' : '') . '">' . esc_html($with) . '</div>' : '')
             . '</td></tr></table>';
     }
 

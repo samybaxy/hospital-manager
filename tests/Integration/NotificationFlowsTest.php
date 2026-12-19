@@ -225,4 +225,48 @@ class NotificationFlowsTest extends TestCase
         $this->assertSame('no_email', $response->get_data()['data']['patient_email']);
         $this->assertEmpty(tests_retrieve_phpmailer_instance()->mock_sent);
     }
+
+    public function test_the_patient_is_emailed_when_an_appointment_is_cancelled()
+    {
+        wp_update_user(['ID' => $this->patient_user, 'user_email' => 'ngozi.eze@example.com']);
+        $id = $this->book('+4 days');
+
+        // The front desk cancels with a reason: the patient is emailed it
+        reset_phpmailer_instance();
+        $response = $this->as($this->staff, 'PUT', "/appointments/{$id}", ['status' => 'cancelled', 'notes' => 'Dr. Okafor is away on that day']);
+        $this->assertSame(200, $response->get_status());
+        $this->assertSame('sent', $response->get_data()['patient_email']);
+        $mail = tests_retrieve_phpmailer_instance()->mock_sent;
+        $this->assertCount(1, $mail);
+        $this->assertSame('ngozi.eze@example.com', $mail[0]['to'][0][0]);
+        $this->assertStringContainsString('Appointment cancelled: Dr. Ada Okafor', $mail[0]['subject']);
+        $body = quoted_printable_decode($mail[0]['body']);
+        foreach (['Your appointment is cancelled', 'By the hospital', 'Dr. Okafor is away on that day', '#' . $id, 'Book a new appointment',
+                  date('j F Y', strtotime('+4 days')), '10:30 AM'] as $expected) {
+            $this->assertStringContainsString($expected, $body);
+        }
+
+        // Cancelling again (no status change) sends nothing more
+        reset_phpmailer_instance();
+        $this->as($this->staff, 'PUT', "/appointments/{$id}", ['status' => 'cancelled']);
+        $this->assertEmpty(tests_retrieve_phpmailer_instance()->mock_sent);
+
+        // The patient cancels their own: they're emailed a confirmation, and the
+        // Appointments page's "No reason provided" placeholder isn't shown as a note
+        $second = $this->book('+6 days');
+        reset_phpmailer_instance();
+        $response = $this->as($this->patient_user, 'PUT', "/appointments/{$second}", ['status' => 'cancelled']);
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame('sent', $response->get_data()['patient_email']);
+        $body = quoted_printable_decode(tests_retrieve_phpmailer_instance()->mock_sent[0]['body']);
+        $this->assertStringContainsString('By you', $body);
+        $this->assertStringNotContainsString('No reason provided', $body);
+
+        // Other status changes don't email
+        $third = $this->book('+8 days');
+        reset_phpmailer_instance();
+        $response = $this->as($this->staff, 'PUT', "/appointments/{$third}", ['status' => 'confirmed']);
+        $this->assertArrayNotHasKey('patient_email', $response->get_data());
+        $this->assertEmpty(tests_retrieve_phpmailer_instance()->mock_sent);
+    }
 }
