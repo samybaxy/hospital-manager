@@ -90,6 +90,9 @@ class PatientService extends BaseService
                 throw new Exception('Could not create a login for this patient' . (is_string($created) ? ': ' . $created : ''));
             }
             $user_id = $created;
+            // The generated password is never shown to anyone: email the patient
+            // WordPress's set-password link (doctors get the same).
+            wp_new_user_notification($user_id, null, 'user');
         }
 
         // Unset email field before creating the patient

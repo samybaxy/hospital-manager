@@ -833,8 +833,10 @@ class AuthController extends BaseController
             );
         }
 
-        // Verify CSRF nonce for security
-        $nonce = $request->get_param('nonce');
+        // Verify CSRF nonce for security. The app sends it as the X-WP-Nonce
+        // header (its API client adds that to every call), not as a body field;
+        // reading only the body refused every "Forgot password?" request.
+        $nonce = $request->get_param('nonce') ?: $request->get_header('X-WP-Nonce');
         if (!wp_verify_nonce($nonce, 'wp_rest')) {
             return new WP_Error(
                 'invalid_nonce',
@@ -917,7 +919,7 @@ Regards,
         // Get parameters
         $token = $request->get_param('token');
         $password = $request->get_param('password');
-        $nonce = $request->get_param('nonce');
+        $nonce = $request->get_param('nonce') ?: $request->get_header('X-WP-Nonce');
         
         // Validate inputs
         if (!$token || !$password) {

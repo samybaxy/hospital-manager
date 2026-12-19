@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
+import DoctorPicker from '../../components/DoctorPicker';
 import { api } from '../../services/apiService';
 import { ymd } from '../../utils/labUtils';
 
@@ -221,15 +222,8 @@ const OpdBookAppointment = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="opd-doctor" className="block text-sm font-medium text-gray-700 mb-1">Doctor</label>
-              <select id="opd-doctor" className={inputClass} value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
-                <option value="">Choose a doctor…</option>
-                {doctors.map((d) => (
-                  <option key={d.ID} value={d.ID}>
-                    Dr. {d.name}{d.specialty ? ` (${d.specialty})` : ''}: {d.today_count} booked today{d.doctor_away ? ' (away)' : ''}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-xs text-gray-500">Available doctors with the fewest patients today are listed first.</p>
+              <DoctorPicker id="opd-doctor" doctors={doctors} value={doctorId} onChange={(id) => { setDoctorId(id); setTime(''); }} />
+              <p className="mt-1 text-xs text-gray-500">Search by name or specialty. Available doctors with the fewest patients today are listed first.</p>
               {doctor && doctor.doctor_away && (
                 <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
                   Dr. {doctor.name} has set their status to Away{doctor.doctor_presence && doctor.doctor_presence.note ? `: ${doctor.doctor_presence.note}` : ''}. You can still book a later time.

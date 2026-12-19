@@ -124,6 +124,25 @@ class PasswordResetFlowTest extends TestCase
         $this->assertGreaterThan(time(), $stored['expiration']);
     }
 
+    /** What the app actually sends: the nonce as the X-WP-Nonce header, not a body field. */
+    public function test_the_app_can_request_and_confirm_a_reset_with_the_nonce_header()
+    {
+        $send = function ($route, array $params) {
+            $request = new \WP_REST_Request('POST', '/hospital-manager/v1' . $route);
+            $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+            $request->set_body_params($params);
+            return @rest_get_server()->dispatch($request);
+        };
+
+        $response = $send('/auth/reset-password', ['email' => 'ifeoma.eze@example.com']);
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertCount(1, $this->sentMail());
+
+        $response = $send('/auth/reset-password/confirm', ['token' => $this->tokenFromLastEmail(), 'password' => self::NEW_PASSWORD]);
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertTrue($this->canLogIn(self::NEW_PASSWORD));
+    }
+
     public function test_request_for_an_unknown_email_looks_identical_and_sends_nothing()
     {
         $known = $this->requestReset('ifeoma.eze@example.com');
