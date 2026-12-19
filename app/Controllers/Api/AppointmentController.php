@@ -90,6 +90,123 @@ class AppointmentController extends BaseController
                 ]
             ]
         ]);
+
+        // Move an appointment to another date/time with the same doctor (the front desk)
+        register_rest_route($this->namespace, '/appointments/(?P<ID>\d+)/reschedule', [
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => [$this, 'reschedule_appointment'],
+            'permission_callback' => function() {
+                $user = wp_get_current_user();
+                if (!$user || !$user->exists()) {
+                    return new WP_Error('rest_forbidden', 'You must be logged in to access this endpoint.', ['status' => 401]);
+                }
+                return AccessPolicy::allowsAll($user, 'schedule_appointments')
+                    ? true
+                    : new WP_Error('rest_forbidden', 'Only the front desk can reschedule appointments.', ['status' => 403]);
+            },
+            'args' => ['ID' => ['sanitize_callback' => 'absint']],
+        ]);
+    }
+
+    /**
+     * Reschedule: a new date and free time with the same doctor. The status is
+     * kept (the patient stays in the OPD's waiting list); the doctor and the
+     * patient are notified, and the patient is emailed the old and new times.
+     */
+    public function reschedule_appointment($request)
+    {
+        global $wpdb;
+        $id = (int) $request['ID'];
+        $table = $wpdb->prefix . 'hm_appointments';
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE ID = %d", $id), ARRAY_A);
+        if (!$row) {
+            return new WP_Error('appointment_not_found', 'Appointment not found', ['status' => 404]);
+        }
+        if (in_array($row['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return new WP_Error('appointment_closed', 'This appointment is ' . str_replace('_', ' ', $row['status']) . ' and can no longer be rescheduled. Book a new one instead.', ['status' => 409]);
+        }
+
+        $date = (string) ($request->get_param('appointment_date') ?: $request->get_param('date'));
+        $time = (string) ($request->get_param('appointment_time') ?: $request->get_param('time'));
+        $parsed = \DateTime::createFromFormat('!Y-m-d', $date);
+        if (!$parsed || $parsed->format('Y-m-d') !== $date) {
+            return new WP_Error('invalid_date', 'Date must be in YYYY-MM-DD format', ['status' => 400]);
+        }
+        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $time)) {
+            return new WP_Error('invalid_time', 'Time must be in HH:MM format', ['status' => 400]);
+        }
+        if (strtotime($date) < strtotime(current_time('Y-m-d'))) {
+            return new WP_Error('invalid_appointment_time', 'The new date must be today or later', ['status' => 400]);
+        }
+        $time = strlen($time) === 5 ? $time . ':00' : $time;
+        if ($date === $row['appointment_date'] && $time === $row['appointment_time']) {
+            return new WP_Error('same_time', 'Choose a different date or time.', ['status' => 400]);
+        }
+        if (!AppointmentService::isSlotAvailable((int) $row['doctor_id'], $date, $time)) {
+            return new WP_Error('slot_unavailable', 'That time is not free for this doctor. Choose another time.', ['status' => 400]);
+        }
+
+        $old_date = $row['appointment_date'];
+        $old_time = $row['appointment_time'];
+        $note = sanitize_textarea_field((string) $request->get_param('reason'));
+        $updated = $wpdb->update($table, [
+            'appointment_date' => $date,
+            'appointment_time' => $time,
+            'updated_at' => current_time('mysql'),
+        ], ['ID' => $id], ['%s', '%s', '%s'], ['%d']);
+        if ($updated === false) {
+            return new WP_Error('reschedule_failed', 'The appointment could not be rescheduled. Please try again.', ['status' => 500]);
+        }
+        Appointment::invalidateCache();
+
+        \HospitalManager\Services\AuditLogger::log('reschedule_appointment', 'appointment', $id, [
+            'patient_id' => (int) $row['patient_id'],
+            'doctor_id' => (int) $row['doctor_id'],
+            'reason' => $note ?: null,
+        ], null, [
+            'appointment_date' => ['from' => $old_date, 'to' => $date],
+            'appointment_time' => ['from' => $old_time, 'to' => $time],
+        ]);
+
+        $this->notifyRescheduled($row, $date, $time);
+        $patient_email = 'failed';
+        try {
+            $patient_email = \HospitalManager\Services\MailService::sendAppointmentRescheduled($id, $old_date, $old_time, $note);
+        } catch (\Throwable $e) {
+            error_log('Hospital Manager: reschedule email failed: ' . $e->getMessage());
+        }
+
+        $fresh = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE ID = %d", $id), ARRAY_A);
+        return new WP_REST_Response(array_merge($fresh, ['patient_email' => $patient_email]), 200);
+    }
+
+    /** In-app notices to the doctor and the patient (not the person who moved it). */
+    private function notifyRescheduled(array $row, $date, $time)
+    {
+        $fmt = function ($d, $t) {
+            return date('l, F j, Y', strtotime($d)) . ' at ' . date('g:i A', strtotime($t));
+        };
+        $from = $fmt($row['appointment_date'], $row['appointment_time']);
+        $to = $fmt($date, $time);
+        $meta = ['appointment_id' => (int) $row['ID'], 'appointment_date' => $date];
+        $me = get_current_user_id();
+
+        $patient = Patient::find($row['patient_id']);
+        $patient_user = $patient ? (int) $patient->user_id : 0;
+        $doctor = Doctor::find($row['doctor_id']);
+        $doctor_user = $doctor ? (int) $doctor->user_id : 0;
+
+        if ($doctor_user && $doctor_user !== $me) {
+            $p = $patient ? $patient->getAttributes() : [];
+            $name = trim(($p['first_name'] ?? '') . ' ' . ($p['last_name'] ?? '')) ?: 'A patient';
+            NotificationService::create($doctor_user, 'appointment_update', 'Appointment Rescheduled',
+                "{$name}'s appointment with you has moved from {$from} to {$to}.", $meta);
+        }
+        if ($patient_user && $patient_user !== $me) {
+            $doctor_name = $doctor ? trim(($doctor->first_name ?? '') . ' ' . ($doctor->last_name ?? '')) : '';
+            NotificationService::create($patient_user, 'appointment_update', 'Appointment Rescheduled',
+                'Your appointment' . ($doctor_name ? " with Dr. {$doctor_name}" : '') . " has moved to {$to}.", $meta);
+        }
     }
 
     /** Statuses an appointment may have. */

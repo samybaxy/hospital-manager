@@ -269,4 +269,65 @@ class NotificationFlowsTest extends TestCase
         $this->assertArrayNotHasKey('patient_email', $response->get_data());
         $this->assertEmpty(tests_retrieve_phpmailer_instance()->mock_sent);
     }
+
+    public function test_the_front_desk_reschedules_and_everyone_is_told()
+    {
+        global $wpdb;
+        wp_update_user(['ID' => $this->patient_user, 'user_email' => 'ngozi.eze@example.com']);
+        $id = $this->book('+3 days');
+        $old_date = date('Y-m-d', strtotime('+3 days'));
+        $new_date = date('Y-m-d', strtotime('+5 days'));
+        $before_doctor = count($this->inbox($this->doctor_user));
+        $before_patient = count($this->inbox($this->patient_user));
+
+        // Only the front desk may move it
+        $this->assertSame(403, $this->as($this->patient_user, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => $new_date, 'appointment_time' => '11:00'])->get_status());
+        $this->assertSame(403, $this->as($this->doctor_user, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => $new_date, 'appointment_time' => '11:00'])->get_status());
+
+        // Bad requests change nothing
+        $this->assertSame(400, $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => $old_date, 'appointment_time' => '10:30'])->get_status(), 'same time');
+        $this->assertSame(400, $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => date('Y-m-d', strtotime('-1 day')), 'appointment_time' => '11:00'])->get_status(), 'past');
+        $this->assertSame(400, $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => '22/12/2030', 'appointment_time' => '11:00'])->get_status(), 'format');
+        $this->book('+5 days'); // 10:30 on the new day is now taken
+        $this->assertSame(400, $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => $new_date, 'appointment_time' => '10:30'])->get_status(), 'taken');
+
+        reset_phpmailer_instance();
+        $before_doctor = count($this->inbox($this->doctor_user));
+        $before_patient = count($this->inbox($this->patient_user));
+        $response = $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", [
+            'appointment_date' => $new_date, 'appointment_time' => '11:00', 'reason' => 'The doctor is away that morning',
+        ]);
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame('sent', $response->get_data()['patient_email']);
+
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}hm_appointments WHERE ID = %d", $id), ARRAY_A);
+        $this->assertSame($new_date, $row['appointment_date']);
+        $this->assertSame('11:00:00', $row['appointment_time']);
+        $this->assertSame('pending', $row['status'], 'the status is kept, so the patient stays in the waiting list');
+
+        $doctor = $this->inbox($this->doctor_user);
+        $this->assertCount($before_doctor + 1, $doctor);
+        $this->assertSame('Appointment Rescheduled', $doctor[count($doctor) - 1]['title']);
+        $this->assertStringContainsString('Ngozi Eze', $doctor[count($doctor) - 1]['message']);
+        $this->assertCount($before_patient + 1, $this->inbox($this->patient_user));
+
+        $mail = tests_retrieve_phpmailer_instance()->mock_sent;
+        $this->assertCount(1, $mail);
+        $this->assertStringContainsString('Appointment rescheduled: Dr. Ada Okafor', $mail[0]['subject']);
+        $body = quoted_printable_decode($mail[0]['body']);
+        foreach (['Your appointment has moved', date('j F Y', strtotime('+5 days')), '11:00 AM',
+                  'Was', date('j F Y', strtotime('+3 days')) . ', 10:30 AM', 'The doctor is away that morning'] as $expected) {
+            $this->assertStringContainsString($expected, $body);
+        }
+
+        // Audited with what changed
+        $audit = $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}hm_audit_logs WHERE action = 'reschedule_appointment' AND entity_id = %d", $id
+        ));
+        $this->assertSame(1, (int) $audit);
+
+        // A cancelled appointment can't be moved
+        $this->as($this->staff, 'PUT', "/appointments/{$id}", ['status' => 'cancelled']);
+        $this->assertSame(409, $this->as($this->staff, 'POST', "/appointments/{$id}/reschedule", ['appointment_date' => $new_date, 'appointment_time' => '12:00'])->get_status());
+    }
 }

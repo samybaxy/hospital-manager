@@ -148,6 +148,65 @@ class MailService
     }
 
     /**
+     * The appointment moved to a new date/time: the new time up front, the old
+     * one struck through, the full appointment and what to do if it doesn't suit.
+     *
+     * @return string 'sent', 'no_email' or 'failed'
+     */
+    public static function sendAppointmentRescheduled($appointment_id, $old_date, $old_time, $note = '')
+    {
+        [$row, $user] = self::appointmentFor($appointment_id);
+        if (!$user) {
+            return 'no_email';
+        }
+
+        $hospital = self::hospital();
+        $patient = trim($row['first_name'] . ' ' . $row['last_name']);
+        $doctor = trim(($row['doctor_first'] ?? '') . ' ' . ($row['doctor_last'] ?? ''));
+        $date = date_i18n('l, j F Y', strtotime($row['appointment_date']));
+        $time = $row['appointment_time'] ? date_i18n('g:i A', strtotime($row['appointment_time'])) : '';
+        $was = date_i18n('l, j F Y', strtotime($old_date)) . ($old_time ? ', ' . date_i18n('g:i A', strtotime($old_time)) : '');
+        $note = trim(wp_strip_all_tags((string) $note));
+
+        $details = array_filter([
+            'New date' => $date,
+            'New time' => $time,
+            'Was' => $was,
+            'Doctor' => $doctor ? 'Dr. ' . $doctor : null,
+            'Specialty' => $row['specialty'] ?: null,
+            'Where' => $row['office'] ?: null,
+            'Reason for visit' => $row['reason'] ?: null,
+            'Booking reference' => '#' . $row['ID'],
+            'Patient' => $patient . ' (#' . $row['patient_id'] . ')',
+            'Note' => $note !== '' ? wp_trim_words($note, 60) : null,
+        ]);
+
+        $subject = sprintf('Appointment rescheduled: %s%s, %s', $doctor ? "Dr. {$doctor}, " : '', $date, $time);
+        $intro = "Your appointment at {$hospital['name']} has been moved to a new time. Please note the new date and time below.";
+
+        $html = self::layout($hospital, 'Your appointment has moved', [
+            self::paragraph('Hello ' . esc_html($row['first_name'] ?: $patient) . ','),
+            self::paragraph(esc_html($intro)),
+            self::highlight($date, $time, $doctor ? 'with Dr. ' . $doctor : ''),
+            '<p style="margin:-12px 0 20px;text-align:center;font-size:14px;color:#6b7280;">Was <span style="text-decoration:line-through;">'
+                . esc_html($was) . '</span></p>',
+            self::table('Appointment', $details),
+            self::notice('Please arrive 15 minutes early and bring a valid ID'
+                . (!empty($row['hmo_designated_id']) ? ', your HMO card' : '')
+                . ' and any previous results or medicines you are taking.'),
+            self::button($hospital['app_url'], 'View my appointments'),
+            self::paragraph("Can't make the new time? "
+                . ($hospital['phone'] ? 'Call us on ' . esc_html($hospital['phone']) . ' or sign in to the patient portal.' : 'Sign in to the patient portal or contact the front desk.'), true),
+        ]);
+
+        $text = "Hello {$patient},\n\n{$intro}\n\n"
+            . self::textTable('APPOINTMENT', $details) . "\n"
+            . "Please arrive 15 minutes early and bring a valid ID.\n\nView your appointments: {$hospital['app_url']}\n\n{$hospital['name']}\n";
+
+        return self::send($user->user_email, $subject, $html, $text) ? 'sent' : 'failed';
+    }
+
+    /**
      * The appointment with its patient and doctor, and the patient's WordPress
      * user (null when they have no portal account or no valid email).
      *

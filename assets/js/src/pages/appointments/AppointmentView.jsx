@@ -6,6 +6,7 @@ import { api } from '../../services/apiService';
 import { useAuth } from '../../context/AuthContext';
 import { useUserAccess } from '../../hooks/useUserAccess';
 import { cancelEmailNote } from '../../utils/cancelEmailNote';
+import RescheduleAppointment from '../../components/RescheduleAppointment';
 
 // Helper functions for formatting dates and times
 const formatDate = (dateString) => {
@@ -28,7 +29,7 @@ const AppointmentView = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
-  const { role } = useUserAccess();
+  const { role, hasAccess } = useUserAccess();
   
   // Get the source page information from the location state
   const returnTo = location.state?.returnTo || 'appointments';
@@ -349,6 +350,20 @@ const AppointmentView = () => {
                 <div className="text-gray-700 bg-gray-50 p-4 rounded-md border border-gray-100">
                   {appointment.notes}
                 </div>
+              </div>
+            )}
+
+            {/* Front desk: move to another date/time with the same doctor */}
+            {hasAccess('book_appointments') && !['completed', 'cancelled', 'no_show'].includes(appointment.status) && (
+              <div className="flex flex-wrap justify-end pt-6">
+                <RescheduleAppointment
+                  appointment={appointment}
+                  onDone={(data, message) => {
+                    setAppointment((a) => ({ ...a, appointment_date: data.appointment_date, appointment_time: data.appointment_time }));
+                    setSuccessMessage(message);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
               </div>
             )}
 
