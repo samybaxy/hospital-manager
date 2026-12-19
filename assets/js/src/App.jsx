@@ -32,6 +32,7 @@ import LabInvestigations from './pages/LabInvestigations';
 import Visitations from './pages/visitations/Visitations';
 import AddVisit from './pages/visitations/AddVisit';
 import MyConsultations from './pages/appointments/MyConsultations';
+import OpdToday from './pages/OpdToday';
 import EditVisit from './pages/visitations/EditVisit';
 import ViewVisitDetails from './pages/visitations/ViewVisitDetails';
 import Chat from './pages/Chat';
@@ -140,6 +141,12 @@ const AppRoutes = () => {
         <Route path="/appointments/book/:doctorId" element={
           <ProtectedRoute routeName="appointments">
             <BookAppointment />
+          </ProtectedRoute>
+        } />
+        {/* OPD: the lists behind the front-desk dashboard tiles */}
+        <Route path="/opd/today" element={
+          <ProtectedRoute routeName="opd_dashboard">
+            <OpdToday />
           </ProtectedRoute>
         } />
         {/* OPD: the front desk books a registered patient with a doctor */}

@@ -4,30 +4,14 @@ import Card from './Card';
 import Button from './Button';
 import { api } from '../services/apiService';
 import { useUserAccess } from '../hooks/useUserAccess';
-
-const STATUS_STYLES = {
-  pending: { label: 'Waiting', className: 'bg-yellow-100 text-yellow-800' },
-  scheduled: { label: 'Waiting', className: 'bg-yellow-100 text-yellow-800' },
-  confirmed: { label: 'Confirmed', className: 'bg-blue-100 text-blue-800' },
-  completed: { label: 'Seen', className: 'bg-green-100 text-green-800' },
-  cancelled: { label: 'Cancelled', className: 'bg-gray-100 text-gray-600' },
-  no_show: { label: 'No show', className: 'bg-gray-100 text-gray-600' },
-};
-const WAITING = ['pending', 'scheduled', 'confirmed'];
+import { QueueRow, PatientRow, WAITING } from './OpdRows';
+import { OPD_VIEWS } from '../pages/OpdToday';
 
 const FILTERS = [
   { value: 'waiting', label: 'Waiting' },
   { value: 'all', label: 'All today' },
   { value: 'completed', label: 'Seen' },
 ];
-
-const time12 = (t) => {
-  if (!t) return '';
-  const [h, m] = String(t).split(':').map(Number);
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-};
-
-const shortDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 
 const Stat = ({ value, label, hint, to }) => {
   const body = (
@@ -99,12 +83,16 @@ const OpdDashboard = () => {
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Stat value={data ? counts.total : '–'} label="Appointments today" />
-        <Stat value={data ? counts.waiting : '–'} label="Waiting to be seen" />
-        <Stat value={data ? counts.completed : '–'} label="Seen today" />
-        <Stat value={data ? counts.patients_registered_today : '–'} label="Registered today" hint={data ? `${counts.patients_total} patients in all` : null} to="/patients" />
-        <Stat value={data ? counts.upcoming_7_days : '–'} label="Booked, next 7 days" to="/appointments" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {OPD_VIEWS.map((v) => (
+          <Stat
+            key={v.value}
+            value={data ? v.count(counts) : '–'}
+            label={v.label}
+            hint={v.value === 'registered' && data ? `${counts.patients_total} patients in all` : 'View list'}
+            to={`/opd/today?view=${v.value}`}
+          />
+        ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -135,25 +123,7 @@ const OpdDashboard = () => {
               </p>
             ) : (
               <ul className="divide-y divide-gray-100">
-                {shown.map((a) => {
-                  const st = STATUS_STYLES[a.status] || { label: a.status, className: 'bg-gray-100 text-gray-700' };
-                  return (
-                    <li key={a.ID}>
-                      <Link to={`/appointments/${a.ID}`} state={{ returnTo: 'dashboard', returnPath: '/' }} className="flex items-start gap-3 py-3 min-h-11 hover:bg-gray-50 rounded">
-                        <span className="w-16 shrink-0 text-sm font-semibold text-gray-700">{time12(a.appointment_time)}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-medium truncate">{a.patient_name || 'Unknown patient'}</span>
-                          <span className="block text-sm text-gray-600 truncate">
-                            Dr. {a.doctor_name}{a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}
-                            {a.doctor_away && <span className="ml-1 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-800">Doctor away</span>}
-                          </span>
-                          {a.reason && <span className="block text-xs text-gray-500 truncate">{a.reason}</span>}
-                        </span>
-                        <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${st.className}`}>{st.label}</span>
-                      </Link>
-                    </li>
-                  );
-                })}
+                {shown.map((a) => <QueueRow key={a.ID} a={a} />)}
               </ul>
             )}
           </Card>
@@ -206,23 +176,7 @@ const OpdDashboard = () => {
           <p className="py-6 text-center text-gray-500">No patients registered yet.</p>
         ) : (
           <ul className="divide-y divide-gray-100">
-            {data.recent_patients.map((p) => (
-              <li key={p.ID} className="flex flex-wrap items-center gap-3 py-3">
-                <span className="min-w-0 flex-1">
-                  <Link to={`/patients/${p.ID}`} className="block font-medium text-blue-700 hover:underline truncate">{[p.first_name, p.last_name].filter(Boolean).join(' ')}</Link>
-                  <span className="block text-xs text-gray-500 truncate">
-                    #{p.ID}{p.phone ? ` · ${p.phone}` : ''} · registered {shortDate(p.created_at)}
-                  </span>
-                </span>
-                {p.next_appointment ? (
-                  <span className="shrink-0 text-xs text-green-700">Booked for {shortDate(p.next_appointment)}</span>
-                ) : hasAccess('book_appointments') ? (
-                  <Link to={`/appointments/new?patient_id=${p.ID}`} className="shrink-0">
-                    <Button variant="primary" className="text-xs px-3 py-1">Book appointment</Button>
-                  </Link>
-                ) : null}
-              </li>
-            ))}
+            {data.recent_patients.map((p) => <PatientRow key={p.ID} p={p} canBook={hasAccess('book_appointments')} />)}
           </ul>
         )}
       </Card>

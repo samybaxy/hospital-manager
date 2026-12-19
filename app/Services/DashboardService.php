@@ -110,16 +110,22 @@ class DashboardService extends BaseService
                     "SELECT COUNT(*) FROM {$patients} WHERE DATE(created_at) = %s", $today
                 )),
                 'patients_total' => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$patients}"),
-                'upcoming_7_days' => (int) $wpdb->get_var($wpdb->prepare(
-                    "SELECT COUNT(*) FROM {$appointments}
-                     WHERE appointment_date > %s AND appointment_date <= %s AND status NOT IN ('cancelled','completed','no_show')",
-                    $today, gmdate('Y-m-d', strtotime($today . ' +7 days'))
-                )),
             ]),
             'queue' => DoctorPresence::attach($queue),
             // Available doctors first, then least busy
             'doctors' => self::availableFirst(DoctorPresence::attach($doctor_loads, 'ID')),
             'recent_patients' => $recent_patients,
+            // Everyone registered today, with their next booking (if any)
+            'registered_today' => $wpdb->get_results($wpdb->prepare(
+                "SELECT p.ID, p.first_name, p.last_name, p.phone, p.gender, p.age, p.created_at,
+                        (SELECT MIN(a.appointment_date) FROM {$appointments} a
+                          WHERE a.patient_id = p.ID AND a.appointment_date >= %s
+                            AND a.status NOT IN ('cancelled','completed','no_show')) AS next_appointment
+                 FROM {$patients} p
+                 WHERE DATE(p.created_at) = %s
+                 ORDER BY p.created_at DESC, p.ID DESC",
+                $today, $today
+            ), ARRAY_A) ?: [],
         ];
     }
 

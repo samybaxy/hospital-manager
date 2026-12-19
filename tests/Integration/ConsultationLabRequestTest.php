@@ -113,4 +113,35 @@ class ConsultationLabRequestTest extends TestCase
             'visitation_id' => $mine, 'tests' => [['test_type' => 'Urinalysis']], 'provisional_diagnosis' => 'UTI',
         ])->get_status());
     }
+
+    public function test_recording_a_consultation_marks_the_appointment_seen()
+    {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hm_appointments';
+        $today = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT ID FROM {$table} WHERE patient_id = %d AND doctor_id = %d", $this->patient->ID, $this->doctor->ID
+        ));
+        // Another booking with the same doctor next week stays as it is
+        $later = $this->createTestAppointment($this->patient->ID, $this->doctor->ID, ['appointment_date' => date('Y-m-d', strtotime('+7 days')), 'status' => 'confirmed']);
+        $later_id = is_object($later) ? (int) $later->ID : (int) $later;
+
+        $visit = $this->as($this->doctor_user, 'POST', '/visitations', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID,
+            'date' => current_time('Y-m-d'), 'time' => '10:30', 'complaint' => 'Cough', 'diagnosis' => 'URTI',
+        ]);
+        $this->assertContains($visit->get_status(), [200, 201], wp_json_encode($visit->get_data()));
+        $visit_id = (int) $visit->get_data()['data']['ID'];
+
+        $this->assertSame('completed', $wpdb->get_var($wpdb->prepare("SELECT status FROM {$table} WHERE ID = %d", $today)));
+        $this->assertSame($today, (int) $wpdb->get_var($wpdb->prepare("SELECT appointment_id FROM {$wpdb->prefix}hm_visitations WHERE ID = %d", $visit_id)));
+        $this->assertSame('confirmed', $wpdb->get_var($wpdb->prepare("SELECT status FROM {$table} WHERE ID = %d", $later_id)));
+
+        // A linked appointment is completed directly
+        $visit = $this->as($this->doctor_user, 'POST', '/visitations', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID, 'appointment_id' => $later_id,
+            'date' => current_time('Y-m-d'), 'time' => '11:00', 'complaint' => 'Review',
+        ]);
+        $this->assertContains($visit->get_status(), [200, 201]);
+        $this->assertSame('completed', $wpdb->get_var($wpdb->prepare("SELECT status FROM {$table} WHERE ID = %d", $later_id)));
+    }
 }

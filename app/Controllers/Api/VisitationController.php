@@ -101,6 +101,9 @@ class VisitationController extends BaseController
             if (!$visitation) {
                 throw new \Exception('Failed to create visitation');
             }
+
+            // The patient has now been seen: complete their appointment
+            $this->completeAppointment((int) ($visitation->getAttributes()['ID'] ?? 0), $params);
             
             return $this->success_response(
                 $visitation,
@@ -115,6 +118,43 @@ class VisitationController extends BaseController
         }
     }
     
+    /**
+     * Recording a consultation means the patient has been seen. Mark the linked
+     * appointment completed; with no link, use the patient's still-waiting
+     * appointment with this doctor on the visit date (earliest first) and link it.
+     */
+    private function completeAppointment($visitation_id, array $params)
+    {
+        global $wpdb;
+        $appointments = $wpdb->prefix . 'hm_appointments';
+        $waiting = "status IN ('pending','scheduled','confirmed')";
+
+        $appointment_id = !empty($params['appointment_id']) ? (int) $params['appointment_id'] : 0;
+        if ($appointment_id) {
+            $appointment_id = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT ID FROM {$appointments} WHERE ID = %d AND patient_id = %d AND {$waiting}",
+                $appointment_id, (int) $params['patient_id']
+            ));
+        } else {
+            $appointment_id = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT ID FROM {$appointments}
+                 WHERE patient_id = %d AND doctor_id = %d AND appointment_date = %s AND {$waiting}
+                 ORDER BY appointment_time ASC, ID ASC LIMIT 1",
+                (int) $params['patient_id'], (int) $params['doctor_id'], substr((string) $params['date'], 0, 10)
+            ));
+            if ($appointment_id && $visitation_id) {
+                $wpdb->update($wpdb->prefix . 'hm_visitations', ['appointment_id' => $appointment_id], ['ID' => $visitation_id], ['%d'], ['%d']);
+                Visitation::invalidateCache();
+            }
+        }
+        if (!$appointment_id) {
+            return;
+        }
+
+        $wpdb->update($appointments, ['status' => 'completed', 'updated_at' => current_time('mysql')], ['ID' => $appointment_id], ['%s', '%s'], ['%d']);
+        \HospitalManager\Models\Appointment::invalidateCache();
+    }
+
     /**
      * Get a single visitation record by ID
      * 

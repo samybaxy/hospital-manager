@@ -212,6 +212,10 @@ class StabilityFixesTest extends TestCase
         $this->assertSame(1, $loads['Ada Okafor']);
         $this->assertSame(0, $loads['Emeka Obi']);
         $this->assertSame('Emeka Obi', $opd['doctors'][0]['name'], 'least busy doctor first');
+        // The "Registered today" tile opens this list; its count matches
+        $this->assertCount($opd['counts']['patients_registered_today'], $opd['registered_today']);
+        $this->assertContains('Chidi', array_column($opd['registered_today'], 'first_name'));
+        $this->assertArrayNotHasKey('upcoming_7_days', $opd['counts']);
 
         // The app shows the OPD to hospital staff and the Book button to booking roles only
         $flags = \HospitalManager\Services\AccessPolicy::accessFlags(get_user_by('id', $staff));

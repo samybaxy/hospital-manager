@@ -191,7 +191,9 @@ const AppointmentView = () => {
               `Back to Dr. ${sourceDoctorName}` : 
               returnTo === 'dashboard' ? 
                 'Back to Dashboard' : 
-                'Back to Appointments'}
+                returnTo === 'opd' ?
+                  "Back to Today's OPD" :
+                  'Back to Appointments'}
           </Button>
         </Link>
       </div>
