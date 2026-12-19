@@ -80,7 +80,11 @@ class LabResultService extends BaseService
             'updated_by' => get_current_user_id(),
         ], null, $changes);
 
-        self::sendResultNotifications($lab, $correction);
+        // Re-saving results already reported (e.g. verifying them) with nothing
+        // changed isn't news: only a first report or a real correction notifies.
+        if (!$correction || $changes) {
+            self::sendResultNotifications($lab, $correction);
+        }
         return true;
     }
 

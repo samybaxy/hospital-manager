@@ -239,9 +239,11 @@ class EndpointBugFixesTest extends TestCase
 
         $this->assertSame(201, $response->get_status(), wp_json_encode($response->get_data()));
         $appointment = $this->latest('hm_appointments');
-        $note = $this->latest('hm_notifications');
+        // (The patient is told too; this is the doctor's)
+        $note = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$wpdb->prefix}hm_notifications WHERE user_id = %d ORDER BY ID DESC LIMIT 1", $this->doctor_user
+        ), ARRAY_A);
         $this->assertNotNull($note, 'Doctor should receive a notification');
-        $this->assertEquals($this->doctor_user, $note['user_id']);
         $this->assertSame('appointment', $note['type']);
         $this->assertEquals($appointment['ID'], $note['reference_id']);
         $this->assertStringContainsString('Ngozi Eze', $note['message']);

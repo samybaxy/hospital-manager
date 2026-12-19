@@ -1,0 +1,190 @@
+<?php
+
+namespace HospitalManager\Tests\Integration;
+
+use HospitalManager\Tests\TestCase;
+use HospitalManager\Controllers\Api\AppointmentController;
+use HospitalManager\Controllers\Api\LabInvestigationController;
+use HospitalManager\Controllers\Api\NotificationController;
+use HospitalManager\Controllers\Api\VisitationController;
+
+/**
+ * Every hand-off that needs someone else's attention notifies them, with the
+ * real roles (no extra capabilities granted):
+ *   front desk books        -> doctor + patient
+ *   patient cancels         -> doctor (not the patient)
+ *   front desk marks missed -> doctor + patient
+ *   doctor orders tests     -> lab
+ *   lab reports results     -> doctor + patient; re-saving unchanged -> nobody
+ *   lab cancels a request   -> doctor;  doctor cancels -> lab
+ */
+class NotificationFlowsTest extends TestCase
+{
+    private $staff;
+    private $doctor_user;
+    private $doctor;
+    private $patient_user;
+    private $patient;
+    private $lab_tech;
+
+    public function setUp(): void
+    {
+        parent::setUp();
+        $this->staff = $this->createUserWithRole('hospital_staff');
+        $this->doctor_user = $this->createUserWithRole('doctor');
+        $this->doctor = $this->createTestDoctor(['user_id' => $this->doctor_user, 'first_name' => 'Ada', 'last_name' => 'Okafor', 'status' => 'active']);
+        $this->patient_user = $this->createUserWithRole('patient');
+        $this->patient = $this->createTestPatient(['user_id' => $this->patient_user, 'first_name' => 'Ngozi', 'last_name' => 'Eze']);
+        $this->lab_tech = $this->createUserWithRole('lab_tech');
+
+        $GLOBALS['wp_rest_server'] = null;
+        rest_get_server();
+        $GLOBALS['wp_rest_server'] = new \Spy_REST_Server();
+        foreach ([AppointmentController::class, LabInvestigationController::class, NotificationController::class, VisitationController::class] as $controller) {
+            (new $controller())->register_routes();
+        }
+    }
+
+    public function tearDown(): void
+    {
+        wp_set_current_user(0);
+        $GLOBALS['wp_rest_server'] = null;
+        parent::tearDown();
+    }
+
+    private function as($user_id, $method, $route, ?array $body = null)
+    {
+        wp_set_current_user($user_id);
+        $request = new \WP_REST_Request($method, '/hospital-manager/v1' . $route);
+        if ($body !== null) {
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body(wp_json_encode($body));
+        }
+        return @rest_get_server()->dispatch($request);
+    }
+
+    /** Notifications for a user, oldest first. */
+    private function inbox($user_id)
+    {
+        global $wpdb;
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT type, title, message, reference_id FROM {$wpdb->prefix}hm_notifications WHERE user_id = %d ORDER BY ID ASC",
+            $user_id
+        ), ARRAY_A);
+    }
+
+    private function latest($user_id)
+    {
+        $inbox = $this->inbox($user_id);
+        return $inbox ? $inbox[count($inbox) - 1] : null;
+    }
+
+    private function book($date = '+3 days')
+    {
+        $response = $this->as($this->staff, 'POST', '/appointments', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID,
+            'appointment_date' => date('Y-m-d', strtotime($date)), 'appointment_time' => '10:30', 'reason' => 'Fever',
+        ]);
+        $this->assertSame(201, $response->get_status(), wp_json_encode($response->get_data()));
+        return (int) $response->get_data()['data']['ID'];
+    }
+
+    public function test_appointment_hand_offs_notify_the_other_side()
+    {
+        $id = $this->book();
+
+        $doctor = $this->inbox($this->doctor_user);
+        $this->assertCount(1, $doctor);
+        $this->assertSame('New Appointment', $doctor[0]['title']);
+        $this->assertStringContainsString('Ngozi Eze has been booked to see you', $doctor[0]['message']);
+        $this->assertSame($id, (int) $doctor[0]['reference_id']);
+
+        $patient = $this->inbox($this->patient_user);
+        $this->assertCount(1, $patient);
+        $this->assertSame('Appointment Booked', $patient[0]['title']);
+        $this->assertStringContainsString('Dr. Ada Okafor', $patient[0]['message']);
+
+        // The doctor sees it in their unread count (what the bell polls)
+        $this->assertSame(1, (int) $this->as($this->doctor_user, 'GET', '/notifications/unread')->get_data()['count']);
+
+        // The patient cancels: the doctor hears about it, the patient isn't told what they just did
+        $this->assertSame(200, $this->as($this->patient_user, 'PUT', "/appointments/{$id}", ['status' => 'cancelled'])->get_status());
+        $doctor = $this->inbox($this->doctor_user);
+        $this->assertCount(2, $doctor);
+        $this->assertSame('Appointment Cancelled', $doctor[1]['title']);
+        $this->assertStringContainsString('cancelled by the patient', $doctor[1]['message']);
+        $this->assertCount(1, $this->inbox($this->patient_user));
+
+        // The front desk marks another booking as missed: both are told
+        $second = $this->book('+5 days');
+        $this->assertSame(200, $this->as($this->staff, 'PUT', "/appointments/{$second}", ['status' => 'no_show'])->get_status());
+        $this->assertSame('Missed Appointment', $this->latest($this->doctor_user)['title']);
+        $last = $this->inbox($this->patient_user);
+        $this->assertStringContainsString('was marked as missed', $last[count($last) - 1]['message']);
+    }
+
+    public function test_lab_hand_offs_notify_the_other_side()
+    {
+        // The doctor (booked with the patient) records a consultation and orders a test
+        $this->book('+0 days');
+        $visit = $this->as($this->doctor_user, 'POST', '/visitations', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID,
+            'date' => current_time('Y-m-d'), 'time' => '10:45', 'complaint' => 'Fever', 'diagnosis' => 'Malaria?',
+        ]);
+        $visit_id = (int) $visit->get_data()['data']['ID'];
+        $sent = $this->as($this->doctor_user, 'POST', '/lab-investigations', [
+            'visitation_id' => $visit_id, 'tests' => [['test_type' => 'Malaria Parasite', 'sample_type' => 'Blood']], 'priority' => 'routine',
+        ]);
+        $this->assertSame(201, $sent->get_status(), wp_json_encode($sent->get_data()));
+        $lab_id = (int) $sent->get_data()['investigations'][0]['ID'];
+
+        $lab = $this->inbox($this->lab_tech);
+        $this->assertCount(1, $lab);
+        $this->assertSame('lab_request', $lab[0]['type']);
+        $this->assertSame($lab_id, (int) $lab[0]['reference_id']);
+
+        // The lab reports results: the doctor and the patient are told
+        $before_doctor = count($this->inbox($this->doctor_user));
+        $before_patient = count($this->inbox($this->patient_user));
+        $results = ['parameters' => [['name' => 'Malaria Parasite', 'value' => 'Not seen', 'is_abnormal' => false, 'is_critical' => false]]];
+        $saved = $this->as($this->lab_tech, 'PUT', "/lab-investigations/{$lab_id}/results", ['test_results' => $results]);
+        $this->assertSame(200, $saved->get_status(), wp_json_encode($saved->get_data()));
+
+        $doctor = $this->inbox($this->doctor_user);
+        $this->assertCount($before_doctor + 1, $doctor);
+        $this->assertSame('Lab Results Ready', $doctor[count($doctor) - 1]['title']);
+        $this->assertSame($lab_id, (int) $doctor[count($doctor) - 1]['reference_id']);
+        $this->assertCount($before_patient + 1, $this->inbox($this->patient_user));
+
+        // Verifying the same results isn't news
+        $this->as($this->lab_tech, 'PUT', "/lab-investigations/{$lab_id}/results", ['test_results' => $results, 'status' => 'verified']);
+        $this->assertCount($before_doctor + 1, $this->inbox($this->doctor_user));
+
+        // A real correction is
+        $results['parameters'][0]['value'] = 'P. falciparum seen';
+        $this->as($this->lab_tech, 'PUT', "/lab-investigations/{$lab_id}/results", ['test_results' => $results, 'status' => 'verified']);
+        $this->assertStringContainsString('(updated)', $this->latest($this->doctor_user)['title']);
+    }
+
+    public function test_cancelled_lab_requests_notify_the_other_side()
+    {
+        $this->book('+0 days');
+        $visit_id = (int) $this->as($this->doctor_user, 'POST', '/visitations', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID,
+            'date' => current_time('Y-m-d'), 'time' => '11:00', 'complaint' => 'Cough', 'diagnosis' => 'URTI',
+        ])->get_data()['data']['ID'];
+        $ids = array_column($this->as($this->doctor_user, 'POST', '/lab-investigations', [
+            'visitation_id' => $visit_id, 'tests' => [['test_type' => 'FBC'], ['test_type' => 'ESR']],
+        ])->get_data()['investigations'], 'ID');
+
+        // The doctor withdraws one: the lab is told
+        $this->assertSame(200, $this->as($this->doctor_user, 'PUT', "/lab-investigations/{$ids[0]}/status", ['status' => 'cancelled'])->get_status());
+        $this->assertSame('Lab Request Cancelled', $this->latest($this->lab_tech)['title']);
+
+        // The lab cancels the other: the doctor is told
+        $this->assertSame(200, $this->as($this->lab_tech, 'PUT', "/lab-investigations/{$ids[1]}/status", ['status' => 'cancelled', 'reason' => 'Sample haemolysed'])->get_status());
+        $last = $this->latest($this->doctor_user);
+        $this->assertSame('Lab Request Cancelled', $last['title']);
+        $this->assertStringContainsString('by the lab', $last['message']);
+    }
+}

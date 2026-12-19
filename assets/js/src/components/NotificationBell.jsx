@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/apiService';
+import { useUserAccess } from '../hooks/useUserAccess';
+import { notificationTarget } from '../utils/notificationTarget';
 
 const POLL_MS = 15000;
 
@@ -40,6 +42,7 @@ const ping = () => {
  * dashboard uses to refresh its appointments.
  */
 const NotificationBell = () => {
+  const { hasAccess } = useUserAccess();
   const [count, setCount] = useState(0);
   const [toast, setToast] = useState(null);
   const last = useRef(null); // null until the first check: no toast for old notifications
@@ -108,15 +111,14 @@ const NotificationBell = () => {
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-gray-900">{toast.title}</p>
               {toast.message && <p className="mt-1 text-sm text-gray-700 break-words">{toast.message}</p>}
-              {String(toast.type || '').startsWith('lab_') && toast.ref ? (
-                <Link to={`/lab-investigations?view=${toast.ref}`} onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
-                  {toast.type === 'lab_request' ? 'Open the request' : 'Open the report'}
-                </Link>
-              ) : (
-                <Link to="/notifications" onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
-                  View notifications
-                </Link>
-              )}
+              {(() => {
+                const target = notificationTarget(toast, hasAccess) || { to: '/notifications', label: 'View notifications' };
+                return (
+                  <Link to={target.to} onClick={() => setToast(null)} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-blue-600 hover:text-blue-800">
+                    {target.label}
+                  </Link>
+                );
+              })()}
             </div>
             <button
               type="button"

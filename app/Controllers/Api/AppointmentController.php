@@ -299,6 +299,10 @@ class AppointmentController extends BaseController
                 $time,
                 (bool) $requested_patient_id // staff booked on the patient's behalf
             );
+            // Booked for them at the front desk: tell the patient too (if they have an account)
+            if ($requested_patient_id) {
+                $this->notifyPatientOfBooking($appointment->ID, $patient_id, $doctor_id, $date, $time);
+            }
             
             return new WP_REST_Response([
                 'message' => 'Appointment booked successfully',
@@ -368,20 +372,79 @@ class AppointmentController extends BaseController
         }
         $appointment->save();
 
-        // Notify patient about appointment status change
-        // Get the patient's WordPress user ID for notifications
-        $patient = $status_changed ? Patient::find($appointment->getAttribute('patient_id')) : null;
-        if ($patient && $patient->user_id) {
-            NotificationService::create(
-                $patient->user_id, // Use WordPress user ID for notifications
-                'appointment_update',
-                'Appointment Update',
-                "Your appointment for {$appointment->getAttribute('appointment_date')} has been {$status}",
-                ['appointment_id' => $appointment_id]
-            );
+        if ($status_changed) {
+            $this->notifyStatusChange($appointment, $status, (int) $appointment_id);
         }
 
         return new WP_REST_Response($appointment->toArray());
+    }
+
+    private const STATUS_WORDS = [
+        'pending' => 'is pending', 'scheduled' => 'is scheduled', 'confirmed' => 'is confirmed',
+        'completed' => 'is complete', 'cancelled' => 'was cancelled', 'no_show' => 'was marked as missed',
+    ];
+
+    /**
+     * A status change: tell the patient (unless they made it) and, for a
+     * cancellation or a missed appointment, the doctor (unless they made it).
+     */
+    private function notifyStatusChange($appointment, $status, $id)
+    {
+        $date = $appointment->getAttribute('appointment_date');
+        $time = $appointment->getAttribute('appointment_time');
+        $when = date('F j, Y', strtotime($date)) . ($time ? ' at ' . date('g:i A', strtotime($time)) : '');
+        $words = self::STATUS_WORDS[$status] ?? "is now {$status}";
+        $me = get_current_user_id();
+        $meta = ['appointment_id' => $id, 'appointment_date' => $date];
+
+        $patient = Patient::find($appointment->getAttribute('patient_id'));
+        $patient_user = $patient ? (int) $patient->user_id : 0;
+        $doctor = Doctor::find($appointment->getAttribute('doctor_id'));
+        $doctor_user = $doctor ? (int) $doctor->user_id : 0;
+
+        if ($patient_user && $patient_user !== $me) {
+            $doctor_name = $doctor ? trim(($doctor->first_name ?? '') . ' ' . ($doctor->last_name ?? '')) : '';
+            NotificationService::create(
+                $patient_user,
+                'appointment_update',
+                $status === 'cancelled' ? 'Appointment Cancelled' : 'Appointment Update',
+                "Your appointment" . ($doctor_name ? " with Dr. {$doctor_name}" : '') . " on {$when} {$words}.",
+                $meta
+            );
+        }
+
+        if ($doctor_user && $doctor_user !== $me && in_array($status, ['cancelled', 'no_show'], true)) {
+            $p = $patient ? $patient->getAttributes() : [];
+            $name = trim(($p['first_name'] ?? '') . ' ' . ($p['last_name'] ?? '')) ?: 'A patient';
+            $by = $patient_user && $patient_user === $me ? ' by the patient' : '';
+            NotificationService::create(
+                $doctor_user,
+                'appointment_update',
+                $status === 'cancelled' ? 'Appointment Cancelled' : 'Missed Appointment',
+                "{$name}'s appointment with you on {$when} {$words}{$by}.",
+                $meta
+            );
+        }
+    }
+
+    /** The front desk booked this patient: let them know when and with whom. */
+    private function notifyPatientOfBooking($appointment_id, $patient_id, $doctor_id, $date, $time)
+    {
+        $patient = Patient::find($patient_id);
+        $patient_user = $patient ? (int) $patient->user_id : 0;
+        if (!$patient_user || $patient_user === get_current_user_id()) {
+            return;
+        }
+        $doctor = Doctor::find($doctor_id);
+        $doctor_name = $doctor ? trim(($doctor->first_name ?? '') . ' ' . ($doctor->last_name ?? '')) : '';
+        NotificationService::create(
+            $patient_user,
+            'appointment',
+            'Appointment Booked',
+            'You have been booked to see ' . ($doctor_name ? "Dr. {$doctor_name}" : 'a doctor')
+                . ' on ' . date('F j, Y', strtotime($date)) . ' at ' . date('g:i A', strtotime($time)) . '.',
+            ['appointment_id' => (int) $appointment_id, 'appointment_date' => $date]
+        );
     }
 
     public function get_availability($request)
