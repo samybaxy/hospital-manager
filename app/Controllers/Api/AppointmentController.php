@@ -303,6 +303,13 @@ class AppointmentController extends BaseController
             if ($requested_patient_id) {
                 $this->notifyPatientOfBooking($appointment->ID, $patient_id, $doctor_id, $date, $time);
             }
+            // And a confirmation email with the booking and their details (never blocks the booking)
+            $patient_email = 'failed';
+            try {
+                $patient_email = \HospitalManager\Services\MailService::sendAppointmentBooked($appointment->ID, (bool) $requested_patient_id);
+            } catch (\Throwable $e) {
+                error_log('Hospital Manager: booking email failed: ' . $e->getMessage());
+            }
             
             return new WP_REST_Response([
                 'message' => 'Appointment booked successfully',
@@ -315,7 +322,8 @@ class AppointmentController extends BaseController
                     'reason' => $appointment->reason,
                     'notes' => $appointment->notes,
                     'status' => $appointment->status,
-                    'created_at' => $appointment->created_at
+                    'created_at' => $appointment->created_at,
+                    'patient_email' => $patient_email, // sent | no_email | failed
                 ]
             ], 201);
         } catch (\Exception $e) {

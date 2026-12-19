@@ -187,4 +187,42 @@ class NotificationFlowsTest extends TestCase
         $this->assertSame('Lab Request Cancelled', $last['title']);
         $this->assertStringContainsString('by the lab', $last['message']);
     }
+
+    public function test_the_patient_is_emailed_a_booking_confirmation()
+    {
+        global $wpdb;
+        $wpdb->update($wpdb->prefix . 'hm_patients', ['gender' => 'Female', 'age' => 34, 'phone' => '08031234567', 'city' => 'Asaba'], ['ID' => $this->patient->ID]);
+        wp_update_user(['ID' => $this->patient_user, 'user_email' => 'ngozi.eze@example.com']);
+        reset_phpmailer_instance();
+
+        $response = $this->as($this->staff, 'POST', '/appointments', [
+            'patient_id' => $this->patient->ID, 'doctor_id' => $this->doctor->ID,
+            'appointment_date' => date('Y-m-d', strtotime('+3 days')), 'appointment_time' => '10:30', 'reason' => 'Persistent fever',
+        ]);
+        $this->assertSame(201, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame('sent', $response->get_data()['data']['patient_email']);
+
+        $mail = tests_retrieve_phpmailer_instance()->mock_sent;
+        $this->assertCount(1, $mail);
+        $this->assertSame('ngozi.eze@example.com', $mail[0]['to'][0][0]);
+        $this->assertStringContainsString('Appointment booked: Dr. Ada Okafor', $mail[0]['subject']);
+        $this->assertStringContainsString('multipart/alternative', $mail[0]['header'], 'HTML with a plain-text part');
+        $this->assertStringContainsString('text/html', $mail[0]['body']);
+        $body = $mail[0]['body'];
+        foreach (['Ngozi Eze', 'Patient number', '#' . $this->patient->ID, 'Female', '34 years', '08031234567', 'Asaba',
+                  'Dr. Ada Okafor', '10:30 AM', 'Persistent fever', 'front desk (OPD)', date('j F Y', strtotime('+3 days'))] as $expected) {
+            $this->assertStringContainsString($expected, $body);
+        }
+
+        // A patient without a portal account (no email on file) is booked without an email
+        $walk_in = $this->createTestPatient(['first_name' => 'Uche', 'last_name' => 'Obi']);
+        reset_phpmailer_instance();
+        $response = $this->as($this->staff, 'POST', '/appointments', [
+            'patient_id' => $walk_in->ID, 'doctor_id' => $this->doctor->ID,
+            'appointment_date' => date('Y-m-d', strtotime('+3 days')), 'appointment_time' => '11:00', 'reason' => 'Review',
+        ]);
+        $this->assertSame(201, $response->get_status());
+        $this->assertSame('no_email', $response->get_data()['data']['patient_email']);
+        $this->assertEmpty(tests_retrieve_phpmailer_instance()->mock_sent);
+    }
 }

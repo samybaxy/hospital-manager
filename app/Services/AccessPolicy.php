@@ -313,6 +313,9 @@ class AccessPolicy
             $flags['appointments'] = false;
         }
 
+        // Settings → Hospital details (shown in patient emails) and the test email
+        $flags['hospital_settings'] = \HospitalManager\Controllers\Api\SettingsController::can_manage_user($user);
+
         return $flags;
     }
 

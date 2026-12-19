@@ -128,7 +128,7 @@ const OpdBookAppointment = () => {
         reason: reason.trim(),
         notes: notes.trim(),
       });
-      setBooked({ id: data && data.data && data.data.ID, patient: fullName(patient), doctor: doctor ? doctor.name : '', date, time });
+      setBooked({ id: data && data.data && data.data.ID, patient: fullName(patient), doctor: doctor ? doctor.name : '', date, time, email: data && data.data && data.data.patient_email });
     } catch (err) {
       setError((err.response && err.response.data && err.response.data.message) || 'The appointment could not be booked. Please try again.');
     } finally {
@@ -159,6 +159,13 @@ const OpdBookAppointment = () => {
               {booked.patient} will see Dr. {booked.doctor} on {new Date(`${booked.date}T00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} at {time12(booked.time)}.
             </p>
             <p className="mt-1 text-sm text-gray-500">Dr. {booked.doctor} has been notified.</p>
+            <p className="mt-1 text-sm text-gray-500">
+              {booked.email === 'sent'
+                ? `A confirmation email with the booking details was sent to ${booked.patient}.`
+                : booked.email === 'no_email'
+                  ? `${booked.patient} has no email address on file, so no confirmation email was sent. Please give them the date and time.`
+                  : 'The confirmation email could not be sent. Please give the patient the date and time.'}
+            </p>
             <div className="mt-5 flex flex-col sm:flex-row justify-center gap-2">
               <Button variant="primary" onClick={bookAnother}>Book another patient</Button>
               <Link to="/"><Button variant="secondary" className="w-full">Back to OPD</Button></Link>

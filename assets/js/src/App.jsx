@@ -33,6 +33,7 @@ import Visitations from './pages/visitations/Visitations';
 import AddVisit from './pages/visitations/AddVisit';
 import MyConsultations from './pages/appointments/MyConsultations';
 import OpdToday from './pages/OpdToday';
+import Settings from './pages/Settings';
 import EditVisit from './pages/visitations/EditVisit';
 import ViewVisitDetails from './pages/visitations/ViewVisitDetails';
 import Chat from './pages/Chat';
@@ -221,7 +222,14 @@ const AppRoutes = () => {
           </ProtectedRoute>
         } />
 
-        {/* Billing, Reports and Settings are not built yet; they fall through to NotFound. */}
+        {/* Administrators: hospital details for patient emails, test email */}
+        <Route path="/settings" element={
+          <ProtectedRoute routeName="hospital_settings">
+            <Settings />
+          </ProtectedRoute>
+        } />
+
+        {/* Billing and Reports are not built yet; they fall through to NotFound. */}
         <Route path="*" element={<NotFound />} />
       </Routes>
       </ErrorBoundary>
