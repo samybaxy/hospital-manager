@@ -530,7 +530,7 @@ class BillingService
         global $wpdb;
         $where = ['1=1'];
         $params = [];
-        $status = $args['status'] ?? 'outstanding';
+        $status = !empty($args['settled_on']) ? 'paid' : ($args['status'] ?? 'outstanding');
         if ($status === 'outstanding') {
             $where[] = "b.status IN ('unpaid','part_paid')";
         } elseif (in_array($status, ['paid', 'void', 'unpaid', 'part_paid'], true)) {
@@ -538,6 +538,12 @@ class BillingService
             $params[] = $status;
         } else {
             $where[] = "b.status <> 'void'";
+        }
+        if (!empty($args['settled_on'])) {
+            // Paid in full, with a payment taken that day (the dashboard's "Bills settled today")
+            $where[] = "b.status = 'paid' AND EXISTS (SELECT 1 FROM {$wpdb->prefix}hm_payments sp
+                        WHERE sp.bill_id = b.ID AND sp.status = 'valid' AND DATE(sp.received_at) = %s)";
+            $params[] = $args['settled_on'];
         }
         if (!empty($args['from'])) {
             $where[] = 'DATE(b.created_at) >= %s';
@@ -596,8 +602,19 @@ class BillingService
             return $shaped;
         }, $rows);
         $valid = array_filter($payments, function ($p) { return $p['status'] === 'valid'; });
+        $by_method = [];
+        foreach (self::METHODS as $key => $label) {
+            $by_method[$key] = ['label' => $label, 'amount' => 0.0, 'count' => 0];
+        }
+        foreach ($valid as $pay) {
+            if (isset($by_method[$pay['method']])) {
+                $by_method[$pay['method']]['amount'] = round($by_method[$pay['method']]['amount'] + $pay['amount'], 2);
+                $by_method[$pay['method']]['count']++;
+            }
+        }
         return [
             'date' => $date,
+            'by_method' => $by_method,
             'payments' => $payments,
             'count' => count($valid),
             'total' => round(array_sum(array_column($valid, 'amount')), 2),

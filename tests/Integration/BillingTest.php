@@ -249,6 +249,16 @@ class BillingTest extends TestCase
         $this->assertEquals(2000, $summary['by_method']['pos']['amount']);
         $this->assertSame(1, $summary['bills_paid_today']);
         $this->assertSame(2, $this->as($this->cashier, 'GET', '/billing/payments')->get_data()['count']);
+        // Each dashboard tile opens its own list: settled bills, receipts, takings by method
+        $today = current_time('Y-m-d');
+        $settled = $this->as($this->cashier, 'GET', '/billing/bills', ['settled_on' => $today])->get_data();
+        $this->assertSame(1, $settled['total']);
+        $this->assertSame($bill['id'], $settled['bills'][0]['id']);
+        $this->assertSame(0, $this->as($this->cashier, 'GET', '/billing/bills', ['settled_on' => '2020-01-01'])->get_data()['total']);
+        $takings = $this->as($this->cashier, 'GET', '/billing/payments', ['date' => $today])->get_data();
+        $this->assertEquals(3000, $takings['by_method']['cash']['amount']);
+        $this->assertSame(1, $takings['by_method']['pos']['count']);
+        $this->assertEquals(5000, $takings['total']);
 
         // Only administrators void payments, with a reason
         $this->assertSame(403, $this->as($this->cashier, 'POST', "/billing/payments/{$payment_id}/void", ['reason' => 'Oops'])->get_status());

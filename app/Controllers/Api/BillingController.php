@@ -102,6 +102,7 @@ class BillingController
         return new WP_REST_Response(BillingService::listBills([
             'status' => sanitize_key((string) ($r->get_param('status') ?: 'outstanding')),
             'search' => sanitize_text_field((string) $r->get_param('search')),
+            'settled_on' => $date($r->get_param('settled_on')),
             'from' => $date($r->get_param('from')),
             'to' => $date($r->get_param('to')),
             'page' => (int) $r->get_param('page'),

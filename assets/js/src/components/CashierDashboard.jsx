@@ -72,9 +72,9 @@ const CashierDashboard = () => {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat value={data ? data.outstanding_bills : '–'} label="Waiting to pay" hint={data ? money(data.outstanding_amount) + ' due' : ''} to="/billing" tone="text-red-700" />
-        <Stat value={data ? data.bills_paid_today : '–'} label="Bills settled today" hint="View payments" to="/billing?tab=payments" tone="text-emerald-700" />
-        <Stat value={data ? data.receipts_today : '–'} label="Receipts issued today" hint="View payments" to="/billing?tab=payments" />
-        <Stat value={data ? money(data.collected_today) : '–'} label="Total bills collected today" hint="All payment methods" to="/billing?tab=payments" tone="text-emerald-700" />
+        <Stat value={data ? data.bills_paid_today : '–'} label="Bills settled today" hint="View bills" to="/billing?tab=settled" tone="text-emerald-700" />
+        <Stat value={data ? data.receipts_today : '–'} label="Receipts issued today" hint="View receipts" to="/billing?tab=payments" />
+        <Stat value={data ? money(data.collected_today) : '–'} label="Total bills collected today" hint="By payment method" to="/billing?tab=takings" tone="text-emerald-700" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
