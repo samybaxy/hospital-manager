@@ -28,7 +28,7 @@ class PasswordResetFlowTest extends TestCase
             'user_login' => 'nurse_ifeoma',
             'user_email' => 'ifeoma.eze@example.com',
             'user_pass'  => self::OLD_PASSWORD,
-            'role'       => 'hospital_nurse',
+            'role'       => 'hospital_cashier',
         ]);
         $this->other_user_id = $this->factory->user->create([
             'user_login' => 'dr_emeka',

@@ -31,6 +31,13 @@ const minutesLate = (t) => {
 const waitLabel = (mins) => (mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`);
 
 /** One of today's appointments: time, patient, doctor, status. Opens the appointment. */
+/** Consultation fee status on the OPD queue (only when a fee was charged). */
+const PAYMENT_STYLES = {
+  paid: 'bg-green-50 text-green-700',
+  part_paid: 'bg-amber-50 text-amber-800',
+  unpaid: 'bg-red-50 text-red-700',
+};
+
 export const QueueRow = ({ a, returnPath = '/', returnTo = 'dashboard', showWait = false }) => {
   const st = STATUS_STYLES[a.status] || { label: a.status, className: 'bg-gray-100 text-gray-700' };
   const late = showWait && WAITING.includes(a.status) ? minutesLate(a.appointment_time) : 0;
@@ -46,6 +53,11 @@ export const QueueRow = ({ a, returnPath = '/', returnTo = 'dashboard', showWait
           </span>
           {a.reason && <span className="block text-xs text-gray-500 truncate">{a.reason}</span>}
           {late > 0 && <span className="block text-xs font-medium text-orange-700">Waiting {waitLabel(late)} past booked time</span>}
+          {a.payment_status && WAITING.includes(a.status) && (
+            <span className={`mt-0.5 inline-block rounded px-1.5 text-xs font-semibold ${PAYMENT_STYLES[a.payment_status] || PAYMENT_STYLES.unpaid}`}>
+              {a.payment_status === 'paid' ? 'Consultation paid' : a.payment_status === 'part_paid' ? 'Part paid — send to cashier' : 'Not paid — send to cashier'}
+            </span>
+          )}
         </span>
         <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${st.className}`}>{st.label}</span>
       </Link>

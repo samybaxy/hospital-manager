@@ -50,7 +50,7 @@ class StabilityFixesTest extends TestCase
         parent::setUp();
 
         $this->admin = $this->createUserWithRole('administrator');
-        $this->nurse = $this->createUserWithRole('hospital_nurse');
+        $this->nurse = $this->createUserWithRole('hospital_opd');
         $this->lab_tech = $this->createUserWithRole('lab_tech');
         if (!get_role('inventory_manager')) {
             add_role('inventory_manager', 'Inventory Manager', ['read' => true]);
@@ -183,7 +183,7 @@ class StabilityFixesTest extends TestCase
      */
     public function test_opd_books_patients_and_the_doctor_is_notified()
     {
-        $staff = $this->createUserWithRole('hospital_staff');
+        $staff = $this->createUserWithRole('hospital_opd');
         $base = ['patient_id' => $this->other_patient->ID, 'doctor_id' => $this->doctor->ID,
                  'appointment_date' => date('Y-m-d', strtotime('+4 days')), 'appointment_time' => '10:30', 'reason' => 'Fever'];
 
@@ -315,7 +315,7 @@ class StabilityFixesTest extends TestCase
 
     public function test_dashboard_answers_every_role()
     {
-        foreach ([$this->admin, $this->nurse, $this->inventory_manager] as $user) {
+        foreach ([$this->admin, $this->nurse, $this->inventory_manager, $this->createUserWithRole('hospital_cashier')] as $user) {
             $response = $this->as($user, 'GET', '/dashboard');
             $this->assertSame(200, $response->get_status(), 'user ' . $user . ': ' . wp_json_encode($response->get_data()));
         }

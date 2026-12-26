@@ -291,6 +291,11 @@ class LabResultService extends BaseService
         ], function ($value) { return $value !== null; }), null, $changes ?: null);
 
         if ($status === 'cancelled' && $old_status !== 'cancelled') {
+            try {
+                BillingService::voidChargeFor('lab', (int) $labId, 'Lab request cancelled');
+            } catch (\Throwable $e) {
+                error_log('LabResultService::updateStatus - voiding the lab charge failed: ' . $e->getMessage());
+            }
             self::notifyCancelled($lab->getAttributes(), $reason);
         }
         return true;
@@ -372,7 +377,7 @@ class LabResultService extends BaseService
     // ------------------------------------------------------------------ helpers
 
     /** The named technician, else every lab_tech user. */
-    private static function labRecipients(array $row)
+    public static function labRecipients(array $row)
     {
         if (!empty($row['lab_tech_id']) && get_userdata((int) $row['lab_tech_id'])) {
             return [(int) $row['lab_tech_id']];

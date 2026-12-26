@@ -30,7 +30,7 @@ class AccessPolicyTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+        foreach (['administrator', 'developer', 'doctor', 'hospital_cashier', 'hospital_opd',
                   'lab_tech', 'pharmacy_staff', 'inventory_manager', 'patient'] as $role) {
             $this->users[$role] = $this->createUserWithRole($role);
         }
@@ -155,15 +155,16 @@ class AccessPolicyTest extends TestCase
 
     public function test_who_can_look_patients_up()
     {
-        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff', 'pharmacy_staff'] as $role) {
+        foreach (['administrator', 'developer', 'hospital_opd', 'pharmacy_staff'] as $role) {
             $this->assertAllowed($role, 'GET', '/patients');
             $this->assertAllowed($role, 'GET', "/patients/{$this->other_patient}");
         }
         // Doctors don't browse or search patients (they open patients booked with them)
         $this->assertDenied('doctor', 'GET', '/patients');
         $this->assertDenied('doctor', 'GET', '/patients/search');
-        // The lab sees what a lab request carries, not patient records
-        foreach (['lab_tech', 'inventory_manager'] as $role) {
+        // The lab sees what a lab request carries, not patient records; the cash desk
+        // finds patients through Billing (name, number, phone) only
+        foreach (['lab_tech', 'inventory_manager', 'hospital_cashier'] as $role) {
             $this->assertDenied($role, 'GET', '/patients');
             $this->assertDenied($role, 'GET', "/patients/{$this->other_patient}");
             $this->assertDenied($role, 'GET', "/patients/{$this->other_patient}/visitations");
@@ -174,25 +175,26 @@ class AccessPolicyTest extends TestCase
     {
         $new = ['first_name' => 'New', 'last_name' => 'Patient', 'phone' => '08055555555', 'gender' => 'Female', 'age' => 40];
 
-        // Registration is front desk and nursing work: doctors can't add patients
-        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff'] as $role) {
+        // Registration is OPD work: doctors and the cash desk can't add patients
+        foreach (['administrator', 'developer', 'hospital_opd'] as $role) {
             $this->assertAllowed($role, 'POST', '/patients', $new);
         }
-        foreach (['doctor', 'lab_tech', 'pharmacy_staff', 'inventory_manager', 'patient'] as $role) {
+        foreach (['doctor', 'hospital_cashier', 'lab_tech', 'pharmacy_staff', 'inventory_manager', 'patient'] as $role) {
             $this->assertDenied($role, 'POST', '/patients', $new);
         }
         // The app hides "Add New Patient" by the same rule
         $this->assertFalse(AccessPolicy::accessFlags(get_user_by('id', $this->users['doctor']))['create_patients']);
-        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']))['create_patients']);
+        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_opd']))['create_patients']);
+        $this->assertFalse(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_cashier']))['create_patients']);
 
-        foreach (['administrator', 'developer', 'hospital_nurse', 'hospital_staff'] as $role) {
+        foreach (['administrator', 'developer', 'hospital_opd'] as $role) {
             $this->assertAllowed($role, 'PUT', "/patients/{$this->other_patient}", ['first_name' => 'Someone']);
         }
-        foreach (['doctor', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['doctor', 'hospital_cashier', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/patients/{$this->other_patient}", ['first_name' => 'Changed']);
         }
 
-        foreach (['developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['developer', 'doctor', 'hospital_cashier', 'hospital_opd', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'DELETE', "/patients/{$this->other_patient}");
         }
         $this->assertAllowed('administrator', 'DELETE', "/patients/{$this->other_patient}");
@@ -200,44 +202,46 @@ class AccessPolicyTest extends TestCase
 
     public function test_who_can_read_and_write_visits()
     {
-        foreach (['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff'] as $role) {
+        foreach (['administrator', 'developer', 'doctor', 'hospital_opd'] as $role) {
             $this->assertAllowed($role, 'GET', '/visitations');
             $this->assertAllowed($role, 'GET', "/visitations/{$this->other_visit}");
         }
-        foreach (['lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['hospital_cashier', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'GET', '/visitations');
             $this->assertDenied($role, 'GET', "/visitations/{$this->other_visit}");
         }
 
-        foreach (['administrator', 'doctor', 'hospital_nurse'] as $role) {
+        foreach (['administrator', 'doctor'] as $role) {
             $this->assertAllowed($role, 'PUT', "/visitations/{$this->other_visit}", ['diagnosis' => 'Private diagnosis']);
         }
-        foreach (['developer', 'hospital_staff', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['developer', 'hospital_opd', 'hospital_cashier', 'lab_tech', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/visitations/{$this->other_visit}", ['diagnosis' => 'Changed']);
         }
 
-        foreach (['developer', 'doctor', 'hospital_nurse', 'hospital_staff', 'lab_tech'] as $role) {
+        foreach (['developer', 'doctor', 'hospital_cashier', 'hospital_opd', 'lab_tech'] as $role) {
             $this->assertDenied($role, 'DELETE', "/visitations/{$this->other_visit}");
         }
         $this->assertAllowed('administrator', 'DELETE', "/visitations/{$this->other_visit}");
     }
 
-    /** The OPD (hospital_staff) registers and books: no lab work, no doctor directory. */
+    /** The OPD (hospital_opd) registers and books: no lab work, no doctor directory. */
     public function test_hospital_staff_have_no_lab_or_doctor_pages()
     {
         $lab = $this->createTestLabInvestigation(['patient_id' => $this->other_patient, 'doctor_id' => $this->doctor, 'visitation_id' => $this->other_visit])->ID;
 
-        $this->assertDenied('hospital_staff', 'GET', '/lab-investigations');
-        $this->assertDenied('hospital_staff', 'GET', "/lab-investigations/{$lab}");
-        $this->assertAllowed('hospital_nurse', 'GET', "/lab-investigations/{$lab}");
+        $this->assertDenied('hospital_opd', 'GET', '/lab-investigations');
+        $this->assertDenied('hospital_opd', 'GET', "/lab-investigations/{$lab}");
+        $this->assertDenied('hospital_cashier', 'GET', "/lab-investigations/{$lab}");
 
-        $staff = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_staff']));
+        $staff = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_opd']));
         $this->assertFalse($staff['lab_dashboard']);
         $this->assertFalse($staff['doctors']);
         $this->assertTrue($staff['patients'], 'still registers and finds patients');
-        $nurse = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']));
-        $this->assertTrue($nurse['lab_dashboard']);
-        $this->assertArrayNotHasKey('doctors', $nurse);
+        $cashier = AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_cashier']));
+        $this->assertFalse($cashier['lab_dashboard']);
+        $this->assertFalse($cashier['doctors']);
+        $this->assertFalse($cashier['patients']);
+        $this->assertTrue($cashier['billing']);
     }
 
     public function test_doctors_have_my_consultations_instead_of_appointments()
@@ -248,7 +252,7 @@ class AccessPolicyTest extends TestCase
         // The list behind My Consultations still works (the API scopes it to them)
         $this->assertAllowed('doctor', 'GET', '/appointments');
 
-        foreach (['hospital_nurse', 'hospital_staff', 'administrator'] as $role) {
+        foreach (['hospital_cashier', 'hospital_opd', 'administrator'] as $role) {
             $flags = AccessPolicy::accessFlags(get_user_by('id', $this->users[$role]));
             $this->assertFalse($flags['my_consultations'], $role);
             $this->assertArrayNotHasKey('appointments', $flags, "{$role} keeps the role's Appointments access");
@@ -262,7 +266,7 @@ class AccessPolicyTest extends TestCase
         foreach (['administrator', 'doctor'] as $role) {
             $this->assertAllowed($role, 'POST', '/lab-investigations', $this->labRequest($this->other_patient, $this->other_visit));
         }
-        foreach (['lab_tech', 'hospital_nurse', 'hospital_staff', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['lab_tech', 'hospital_cashier', 'hospital_opd', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'POST', '/lab-investigations', $this->labRequest($this->other_patient, $this->other_visit));
             $this->assertDenied($role, 'DELETE', "/lab-investigations/{$lab}");
         }
@@ -273,14 +277,14 @@ class AccessPolicyTest extends TestCase
             $this->assertAllowed($role, 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'in_progress']);
         }
         $this->assertDenied('doctor', 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'in_progress']);
-        foreach (['doctor', 'hospital_nurse', 'hospital_staff', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['doctor', 'hospital_cashier', 'hospital_opd', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}/results", ['test_results' => ['parameters' => [['name' => 'Hb', 'value' => '12']]]]);
         }
-        foreach (['hospital_nurse', 'hospital_staff', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
+        foreach (['hospital_cashier', 'hospital_opd', 'developer', 'pharmacy_staff', 'inventory_manager'] as $role) {
             $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}/status", ['status' => 'completed']);
         }
         // Request edits: administrators and the requesting doctor, not the lab
-        foreach (['lab_tech', 'hospital_nurse', 'patient'] as $role) {
+        foreach (['lab_tech', 'hospital_cashier', 'patient'] as $role) {
             $this->assertDenied($role, 'PUT', "/lab-investigations/{$lab}", ['priority' => 'urgent']);
         }
     }
@@ -397,8 +401,8 @@ class AccessPolicyTest extends TestCase
             get_role('doctor')->remove_cap('add_visitation');
         }
 
-        // Nurses and administrators still choose the doctor
-        foreach (['hospital_nurse', 'administrator'] as $role) {
+        // Administrators still choose the doctor
+        foreach (['administrator'] as $role) {
             $response = $this->as($role, 'POST', '/visitations', $new($this->other_patient, $colleague));
             $this->assertSame(201, $response->get_status(), $role . ': ' . $this->json($response));
             $this->assertEquals($colleague, $wpdb->get_var("SELECT doctor_id FROM {$visits} ORDER BY ID DESC LIMIT 1"));
@@ -461,22 +465,17 @@ class AccessPolicyTest extends TestCase
         $this->assertFalse($flags['patients']);
         $this->assertFalse($flags['doctors']);
         $this->assertTrue($flags['patient_details']);
-        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse']))['patients']);
-        $this->assertArrayNotHasKey('doctors', AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_nurse'])));
+        $this->assertTrue(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_opd']))['patients']);
+        $this->assertFalse(AccessPolicy::accessFlags(get_user_by('id', $this->users['hospital_opd']))['doctors']);
     }
 
-    public function test_nurses_and_administrators_still_edit_any_visit()
+    public function test_administrators_still_edit_any_visit_and_cashiers_none()
     {
         $colleague = $this->createTestDoctor(['first_name' => 'Colleague'])->ID;
         $theirs = $this->createTestVisitation(['patient_id' => $this->other_patient, 'doctor_id' => $colleague])->ID;
 
-        $this->assertAllowed('hospital_nurse', 'PUT', "/visitations/{$theirs}", ['diagnosis' => 'Nurse note']);
         $this->assertAllowed('administrator', 'PUT', "/visitations/{$theirs}", ['diagnosis' => 'Admin note']);
-
-        // A doctor who is also a nurse edits as a nurse
-        $user = get_user_by('id', $this->users['doctor']);
-        $user->add_role('hospital_nurse');
-        $this->assertAllowed('doctor', 'PUT', "/visitations/{$theirs}", ['diagnosis' => 'Doctor-nurse note']);
+        $this->assertDenied('hospital_cashier', 'PUT', "/visitations/{$theirs}", ['diagnosis' => 'Cashier note']);
     }
 
     // ------------------------------------------------------------ policy rules

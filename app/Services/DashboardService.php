@@ -53,7 +53,9 @@ class DashboardService extends BaseService
         $queue = $wpdb->get_results($wpdb->prepare(
             "SELECT a.ID, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time, a.status, a.reason,
                     CONCAT(p.first_name, ' ', p.last_name) AS patient_name, p.phone AS patient_phone,
-                    CONCAT(d.first_name, ' ', d.last_name) AS doctor_name, d.specialty AS doctor_specialty
+                    CONCAT(d.first_name, ' ', d.last_name) AS doctor_name, d.specialty AS doctor_specialty,
+                    (SELECT b.status FROM {$wpdb->prefix}hm_bill_items i JOIN {$wpdb->prefix}hm_bills b ON b.ID = i.bill_id
+                     WHERE i.item_type = 'consultation' AND i.reference_id = a.ID AND i.status = 'active' LIMIT 1) AS payment_status
              FROM {$appointments} a
              LEFT JOIN {$patients} p ON p.ID = a.patient_id
              LEFT JOIN {$doctors} d ON d.ID = a.doctor_id

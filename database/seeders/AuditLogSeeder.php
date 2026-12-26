@@ -45,7 +45,7 @@ class AuditLogSeeder extends Seeder
         $this->log('Seeding audit logs...');
 
         $staff_ids = array_map('intval', get_users([
-            'role__in' => ['administrator', 'hospital_staff', 'hospital_nurse'],
+            'role__in' => ['administrator', 'hospital_opd', 'hospital_cashier'],
             'fields' => 'ID',
         ]));
         if (empty($staff_ids)) {

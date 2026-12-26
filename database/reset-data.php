@@ -93,8 +93,8 @@ $roles = [
     'hospital_admin', 
     'inventory_manager', 
     'pharmacy_staff', 
-    'hospital_nurse', 
-    'hospital_staff'
+    'hospital_cashier', 
+    'hospital_opd'
 ];
 $deleted_users = 0;
 

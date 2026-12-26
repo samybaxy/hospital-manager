@@ -47,18 +47,18 @@ class AccessPolicy
         // Doctors don't browse or search patients: they open one patient at a time, and
         // only patients booked with them (see doctorMayReadRequestedRecord()).
         'view_patients' => [
-            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_opd',
             'pharmacy_staff', self::OWN,
         ],
-        'create_patients' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'], // registration is front desk and nursing work, not doctors
-        'edit_patients'   => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'], // not doctors: their access to patient data is read-only and limited
+        'create_patients' => ['administrator', 'developer', 'hospital_opd'], // registration is OPD work, not doctors
+        'edit_patients'   => ['administrator', 'developer', 'hospital_opd'], // not doctors: their access to patient data is read-only and limited
         'delete_patients' => ['administrator'],
 
         // Read clinical records: visitations (diagnoses, treatment, history).
         // Doctors: only patients in their appointment schedule (and their own visits);
         // VisitationService scopes the list.
         'view_patient_records' => [
-            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse', 'hospital_staff',
+            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_opd',
             self::OWN,
         ],
 
@@ -67,15 +67,15 @@ class AccessPolicy
         // gives lab-only users nothing more.
         // Doctors: their own requests and the labs of patients in their appointment
         // schedule; LabInvestigationService scopes the list.
-        // Not hospital_staff: the OPD registers and books, it doesn't read lab work.
+        // Not hospital_opd: the OPD registers and books, it doesn't read lab work.
         'view_lab_investigations' => [
-            'administrator', 'developer', self::DOCTOR_OWN, 'hospital_nurse',
+            'administrator', 'developer', self::DOCTOR_OWN,
             'lab_tech', self::OWN,
         ],
 
         // Visitations
-        'add_visitation'    => ['administrator', self::DOCTOR_OWN, 'hospital_nurse'], // doctors: recorded under themselves
-        'edit_visitation'   => ['administrator', self::DOCTOR_OWN, 'hospital_nurse'], // doctors: their own visits
+        'add_visitation'    => ['administrator', self::DOCTOR_OWN], // doctors: recorded under themselves
+        'edit_visitation'   => ['administrator', self::DOCTOR_OWN], // doctors: their own visits
         'delete_visitation' => ['administrator'],
 
         // Lab investigations. Doctors request and edit tests only for visits where they
@@ -89,19 +89,29 @@ class AccessPolicy
 
         // Appointments (AppointmentController applies the "own" limits: doctors see
         // and update their own appointments, patients book, see and cancel their own)
-        'view_appointments'     => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::DOCTOR_OWN, self::OWN],
+        'view_appointments'     => ['administrator', 'developer', 'hospital_opd', self::DOCTOR_OWN, self::OWN],
         // Not doctors: bookings are made at the OPD (or by patients), and a doctor who
         // could book would put any patient into their schedule (and so their records).
-        'schedule_appointments' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::OWN],
-        'manage_appointments'   => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff', self::DOCTOR_OWN],
+        'schedule_appointments' => ['administrator', 'developer', 'hospital_opd', self::OWN],
+        'manage_appointments'   => ['administrator', 'developer', 'hospital_opd', self::DOCTOR_OWN],
 
         // Hospital-wide dashboard figures (counts, recent activity, everyone's upcoming appointments)
         // Not doctors: the figures include every patient's upcoming appointments.
-        'view_hospital_stats' => ['administrator', 'developer', 'hospital_nurse', 'hospital_staff'],
+        'view_hospital_stats' => ['administrator', 'developer', 'hospital_opd'],
 
         // Doctor directory administration
         'manage_doctors' => ['administrator'],
     ];
+
+    /** Whether $user may use Billing (cashiers and administrators). */
+    public static function canBill($user)
+    {
+        if (!$user || !$user->exists()) {
+            return false;
+        }
+        return (bool) array_intersect((array) $user->roles, ['administrator', 'hospital_cashier'])
+            || self::grantedToUser($user, 'access_billing');
+    }
 
     /** hm_patients.ID for a WordPress user, or null. */
     public static function patientRecordId($user_id)
@@ -294,14 +304,14 @@ class AccessPolicy
         // Book appointments for any patient (the OPD). Administrators can through the
         // API but the app leaves booking to the front desk, as before.
         $flags['book_appointments'] = self::grantedToUser($user, 'schedule_appointments')
-            || (bool) array_intersect((array) ($user ? $user->roles : []), ['developer', 'hospital_nurse', 'hospital_staff']);
-        // Hospital staff run the outpatient department: their dashboard is the OPD
-        $flags['opd_dashboard'] = $user && in_array('hospital_staff', (array) $user->roles, true);
+            || (bool) array_intersect((array) ($user ? $user->roles : []), ['developer', 'hospital_opd']);
+        // OPD officers run the outpatient department: their dashboard is the OPD
+        $flags['opd_dashboard'] = $user && in_array('hospital_opd', (array) $user->roles, true);
 
         // Doctors and OPD staff don't get the doctor directory (menu and page); the OPD
         // picks doctors from its own dashboard and booking page
         $roles = (array) ($user ? $user->roles : []);
-        $opd_only = in_array('hospital_staff', $roles, true) && !array_intersect($roles, ['administrator', 'developer']);
+        $opd_only = in_array('hospital_opd', $roles, true) && !array_intersect($roles, ['administrator', 'developer']);
         if ($is_doctor_only || $opd_only) {
             $flags['doctors'] = false;
         }
@@ -311,6 +321,15 @@ class AccessPolicy
         $flags['my_consultations'] = $is_doctor_only;
         if ($is_doctor_only) {
             $flags['appointments'] = false;
+        }
+
+        // Billing: bills, payments and receipts. Cashiers (whose dashboard is the
+        // cashier desk) and administrators; only administrators void a payment.
+        $flags['billing'] = self::canBill($user);
+        $flags['cashier_dashboard'] = $user && in_array('hospital_cashier', $roles, true);
+        $flags['void_payments'] = $user && (in_array('administrator', $roles, true) || self::grantedToUser($user, 'void_payments'));
+        if ($flags['cashier_dashboard'] && !array_intersect($roles, ['administrator', 'developer'])) {
+            $flags['doctors'] = false;
         }
 
         // Settings → Hospital details (shown in patient emails) and the test email

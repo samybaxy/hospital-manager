@@ -139,6 +139,23 @@ Overrides (environment variables): `LOCAL_SITE_ID` (if the site isn't detected),
 - Don't run DDL (`TRUNCATE`, `ALTER TABLE`, ...) inside a test: it commits the
   per-test transaction and leaks data into later tests.
 
+## Staff Roles
+
+| Role | Slug | Dashboard | Does |
+|------|------|-----------|------|
+| OPD Officer | `hospital_opd` | Outpatient Department | Registers patients, books them with doctors, follows the day's queue (shows whether the consultation is paid) |
+| Cashier | `hospital_cashier` | Cash Desk | Bills, payments (cash, POS, transfer, HMO), printed and emailed receipts, today's takings. No clinical records |
+
+They replaced `hospital_staff` and `hospital_nurse`: on upgrade, users on the old roles
+are moved to the new ones and the old roles are removed (`RoleService::migrateLegacyRoles()`).
+Staff accounts are created in WordPress (Users → Add New) with the role; they sign in at the
+app's login page and land on their dashboard.
+
+Charges reach the cashier automatically: the consultation fee when an appointment is booked,
+the registration fee when the OPD registers a patient, and each lab test's price when a doctor
+requests it (Settings → Fees & prices; 0 = no charge). Cancelling the appointment or lab request
+voids its unpaid charge. Only administrators void payments.
+
 ## Demo Data
 
 Seed the database (see [database/seeders/README.md](./database/seeders/README.md)):
@@ -149,7 +166,7 @@ bin/local-php.sh database/seeders.php clinical   # rebuild clinical data for exi
 ```
 
 Demo logins use the password `demo1234`: `demo_administrator`, `demo_doctor`,
-`demo_patient`, `demo_lab_tech`, `demo_hospital_nurse`, `demo_hospital_staff`,
+`demo_patient`, `demo_lab_tech`, `demo_hospital_cashier`, `demo_hospital_opd`,
 `demo_pharmacy_staff`, `demo_inventory_manager`, `demo_developer`
 (email `<role>@example.com`, e.g. `doctor@example.com`).
 

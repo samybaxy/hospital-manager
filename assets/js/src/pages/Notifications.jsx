@@ -19,6 +19,8 @@ const TYPE_LABELS = {
   lab_result: 'Lab result',
   lab_results: 'Lab result',
   lab_request: 'Lab request',
+  lab_paid: 'Lab paid',
+  billing: 'Billing',
   visitation: 'Visit',
   message: 'Message',
   inventory: 'Inventory',

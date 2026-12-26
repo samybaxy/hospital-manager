@@ -66,7 +66,7 @@ const VisitForm = ({
   const [doctors, setDoctors] = useState([]);
 
   // Doctors record new visits under themselves (the API refuses any other doctor).
-  // Nurses and administrators still choose the doctor.
+  // Administrators still choose the doctor.
   const { getLockedVisitDoctorId } = useUserAccess();
   const lockedDoctorId = isEditMode ? null : getLockedVisitDoctorId();
 

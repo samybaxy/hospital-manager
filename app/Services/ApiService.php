@@ -57,6 +57,7 @@ class ApiService extends BaseService
             'inventory' => InventoryController::class,
             'profile' => ProfileController::class,
             'settings' => \HospitalManager\Controllers\Api\SettingsController::class,
+            'billing' => \HospitalManager\Controllers\Api\BillingController::class,
         ];
 
         // Initialize controllers

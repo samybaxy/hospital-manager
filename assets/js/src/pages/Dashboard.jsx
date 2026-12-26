@@ -6,6 +6,7 @@ import { api } from '../services/apiService';
 import { useUserAccess } from '../hooks/useUserAccess';
 import DoctorLabPanel from '../components/DoctorLabPanel';
 import OpdDashboard from '../components/OpdDashboard';
+import CashierDashboard from '../components/CashierDashboard';
 import PresenceToggle from '../components/PresenceToggle';
 import DoctorAppointmentRow from '../components/DoctorAppointmentRow';
 
@@ -18,11 +19,14 @@ const EMPTY_INVENTORY = {
   total_value: 0,
 };
 
-/** Hospital staff run the OPD: their dashboard is the front desk. */
+/** OPD officers' dashboard is the front desk; cashiers' is the cash desk. */
 const Dashboard = () => {
   const { role, hasAccess } = useUserAccess();
   if (role && hasAccess('opd_dashboard')) {
     return <OpdDashboard />;
+  }
+  if (role && hasAccess('cashier_dashboard')) {
+    return <CashierDashboard />;
   }
   return <StandardDashboard />;
 };

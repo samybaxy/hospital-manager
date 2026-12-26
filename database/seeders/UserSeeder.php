@@ -9,8 +9,8 @@ class UserSeeder extends Seeder
         'patient' => 100,
         'lab_tech' => 5,
         'developer' => 3,
-        'hospital_nurse' => 10,
-        'hospital_staff' => 8,
+        'hospital_cashier' => 10,
+        'hospital_opd' => 8,
         'pharmacy_staff' => 4,
         'inventory_manager' => 2,
         'administrator' => 1,
@@ -25,8 +25,8 @@ class UserSeeder extends Seeder
         'patient', 
         'lab_tech', 
         'developer',
-        'hospital_nurse',
-        'hospital_staff',
+        'hospital_cashier',
+        'hospital_opd',
         'pharmacy_staff',
         'inventory_manager'
     ];
@@ -199,8 +199,8 @@ class UserSeeder extends Seeder
             'patient' => 'Patient', 
             'lab_tech' => 'Lab Technician',
             'developer' => 'Developer',
-            'hospital_nurse' => 'Nurse',
-            'hospital_staff' => 'Hospital Staff',
+            'hospital_cashier' => 'Cashier',
+            'hospital_opd' => 'OPD Officer',
             'pharmacy_staff' => 'Pharmacy Staff',
             'inventory_manager' => 'Inventory Manager',
             'administrator' => 'Administrator'

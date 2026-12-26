@@ -101,8 +101,17 @@ class PatientService extends BaseService
         // Set the user_id in the patient data
         $data['user_id'] = $user_id;
 
-        // Create the patient
-        return Patient::create($data);
+        // Create the patient, and put the registration fee (if set) on their bill
+        $patient = Patient::create($data);
+        $patient_id = $patient ? (int) ($patient->getAttributes()['ID'] ?? 0) : 0;
+        if ($patient_id) {
+            try {
+                BillingService::chargeRegistration($patient_id);
+            } catch (\Throwable $e) {
+                error_log('Hospital Manager: registration charge failed: ' . $e->getMessage());
+            }
+        }
+        return $patient;
     }
     
     /**

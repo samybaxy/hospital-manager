@@ -34,6 +34,10 @@ import AddVisit from './pages/visitations/AddVisit';
 import MyConsultations from './pages/appointments/MyConsultations';
 import OpdToday from './pages/OpdToday';
 import Settings from './pages/Settings';
+import Billing from './pages/Billing';
+import BillView from './pages/billing/BillView';
+import NewBill from './pages/billing/NewBill';
+import Receipt from './pages/billing/Receipt';
 import EditVisit from './pages/visitations/EditVisit';
 import ViewVisitDetails from './pages/visitations/ViewVisitDetails';
 import Chat from './pages/Chat';
@@ -229,7 +233,29 @@ const AppRoutes = () => {
           </ProtectedRoute>
         } />
 
-        {/* Billing and Reports are not built yet; they fall through to NotFound. */}
+        {/* Billing: the cash desk (cashiers and administrators) */}
+        <Route path="/billing" element={
+          <ProtectedRoute routeName="billing">
+            <Billing />
+          </ProtectedRoute>
+        } />
+        <Route path="/billing/new" element={
+          <ProtectedRoute routeName="billing">
+            <NewBill />
+          </ProtectedRoute>
+        } />
+        <Route path="/billing/bills/:billId" element={
+          <ProtectedRoute routeName="billing">
+            <BillView />
+          </ProtectedRoute>
+        } />
+        <Route path="/billing/receipts/:paymentId" element={
+          <ProtectedRoute routeName="billing">
+            <Receipt />
+          </ProtectedRoute>
+        } />
+
+        {/* Reports are not built yet; they fall through to NotFound. */}
         <Route path="*" element={<NotFound />} />
       </Routes>
       </ErrorBoundary>

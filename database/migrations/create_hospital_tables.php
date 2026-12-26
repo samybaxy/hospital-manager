@@ -408,6 +408,83 @@ class CreateHospitalTables
             KEY created_at (created_at)
         ) $charset_collate;";
 
+        // Billing: one bill per patient visit day (consultation, lab tests, other charges).
+        // Totals are kept on the bill and recomputed from items and payments by BillingService.
+        $sql_bills = "CREATE TABLE {$wpdb->prefix}hm_bills (
+            ID bigint(20) NOT NULL AUTO_INCREMENT,
+            bill_number varchar(30) NOT NULL,
+            patient_id bigint(20) NOT NULL,
+            status varchar(20) NOT NULL DEFAULT 'unpaid',
+            total decimal(12,2) NOT NULL DEFAULT 0,
+            paid decimal(12,2) NOT NULL DEFAULT 0,
+            notes text NULL,
+            created_by bigint(20) NOT NULL DEFAULT 0,
+            created_at datetime DEFAULT CURRENT_TIMESTAMP,
+            updated_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY  (ID),
+            UNIQUE KEY bill_number (bill_number),
+            KEY patient_id (patient_id),
+            KEY status (status),
+            KEY created_at (created_at)
+        ) $charset_collate;";
+
+        // item_type: consultation (reference_id = appointment), lab (reference_id = lab
+        // investigation), registration (reference_id = patient), other
+        $sql_bill_items = "CREATE TABLE {$wpdb->prefix}hm_bill_items (
+            ID bigint(20) NOT NULL AUTO_INCREMENT,
+            bill_id bigint(20) NOT NULL,
+            item_type varchar(20) NOT NULL DEFAULT 'other',
+            reference_id bigint(20) NULL,
+            description varchar(255) NOT NULL,
+            quantity int NOT NULL DEFAULT 1,
+            unit_price decimal(12,2) NOT NULL DEFAULT 0,
+            amount decimal(12,2) NOT NULL DEFAULT 0,
+            status varchar(20) NOT NULL DEFAULT 'active',
+            created_by bigint(20) NOT NULL DEFAULT 0,
+            created_at datetime DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY  (ID),
+            KEY bill_id (bill_id),
+            KEY item_ref (item_type,reference_id)
+        ) $charset_collate;";
+
+        $sql_payments = "CREATE TABLE {$wpdb->prefix}hm_payments (
+            ID bigint(20) NOT NULL AUTO_INCREMENT,
+            receipt_number varchar(30) NOT NULL,
+            bill_id bigint(20) NOT NULL,
+            patient_id bigint(20) NOT NULL,
+            amount decimal(12,2) NOT NULL,
+            method varchar(20) NOT NULL,
+            reference varchar(100) NULL,
+            notes text NULL,
+            status varchar(20) NOT NULL DEFAULT 'valid',
+            received_by bigint(20) NOT NULL DEFAULT 0,
+            received_at datetime NOT NULL,
+            void_reason text NULL,
+            voided_by bigint(20) NULL,
+            voided_at datetime NULL,
+            PRIMARY KEY  (ID),
+            UNIQUE KEY receipt_number (receipt_number),
+            KEY bill_id (bill_id),
+            KEY patient_id (patient_id),
+            KEY received_at (received_at),
+            KEY status (status),
+            KEY method_reference (method,reference)
+        ) $charset_collate;";
+
+        // Photos/PDFs of POS slips, transfer receipts, HMO authorisations (private files)
+        $sql_payment_proofs = "CREATE TABLE {$wpdb->prefix}hm_payment_proofs (
+            ID bigint(20) NOT NULL AUTO_INCREMENT,
+            payment_id bigint(20) NOT NULL,
+            file_path varchar(255) NOT NULL,
+            original_name varchar(190) NOT NULL,
+            mime_type varchar(50) NOT NULL,
+            file_size int NOT NULL DEFAULT 0,
+            uploaded_by bigint(20) NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (ID),
+            KEY payment_id (payment_id)
+        ) $charset_collate;";
+
         require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
         
         dbDelta($sql_patients);
@@ -429,6 +506,10 @@ class CreateHospitalTables
         dbDelta($sql_inventory_alerts);
         dbDelta($sql_inventory_suppliers);
         dbDelta($sql_inventory_reorders);
+        dbDelta($sql_bills);
+        dbDelta($sql_bill_items);
+        dbDelta($sql_payments);
+        dbDelta($sql_payment_proofs);
 
         self::ensureForeignKeys();
 
@@ -446,7 +527,7 @@ class CreateHospitalTables
      * IF NOT EXISTS, which dbDelta reads as a table called "IF"), no spaces
      * inside ENUM lists, and no inline CONSTRAINT lines.
      */
-    const SCHEMA_VERSION = '1.3.0';
+    const SCHEMA_VERSION = '1.4.1';
 
     /** Every table up() creates (without the prefix). */
     public static function tables()
@@ -457,7 +538,7 @@ class CreateHospitalTables
             'hm_audit_logs', 'hm_notifications', 'hm_appointments', 'hm_chats',
             'hm_chat_messages', 'hm_medical_reports', 'hm_inventory',
             'hm_inventory_transactions', 'hm_inventory_alerts', 'hm_inventory_suppliers',
-            'hm_inventory_reorders',
+            'hm_inventory_reorders', 'hm_bills', 'hm_bill_items', 'hm_payments', 'hm_payment_proofs',
         ];
     }
 
@@ -499,6 +580,10 @@ class CreateHospitalTables
         // Drop tables in correct order to handle foreign key constraints
         // Child tables first, then parent tables
         $tables = [
+            'hm_payment_proofs',
+            'hm_payments',
+            'hm_bill_items',
+            'hm_bills',
             'hm_inventory_reorders',
             'hm_inventory_alerts',
             'hm_inventory_transactions',

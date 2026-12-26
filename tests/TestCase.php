@@ -113,9 +113,9 @@ class TestCase extends \WP_UnitTestCase
         }
         
         // Nurse role
-        if (!get_role('hospital_nurse')) {
+        if (!get_role('hospital_cashier')) {
             add_role(
-                'hospital_nurse',
+                'hospital_cashier',
                 'Nurse',
                 [
                     'read' => true,
@@ -127,9 +127,9 @@ class TestCase extends \WP_UnitTestCase
         }
         
         // Hospital Staff role
-        if (!get_role('hospital_staff')) {
+        if (!get_role('hospital_opd')) {
             add_role(
-                'hospital_staff',
+                'hospital_opd',
                 'Hospital Staff',
                 [
                     'read' => true,
@@ -179,8 +179,8 @@ class TestCase extends \WP_UnitTestCase
         remove_role('patient');
         remove_role('developer');
         remove_role('lab_tech');
-        remove_role('hospital_nurse');
-        remove_role('hospital_staff');
+        remove_role('hospital_cashier');
+        remove_role('hospital_opd');
         remove_role('pharmacy_staff');
         remove_role('inventory_manager');
         parent::tearDown();

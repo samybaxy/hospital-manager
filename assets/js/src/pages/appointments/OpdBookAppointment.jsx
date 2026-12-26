@@ -128,7 +128,7 @@ const OpdBookAppointment = () => {
         reason: reason.trim(),
         notes: notes.trim(),
       });
-      setBooked({ id: data && data.data && data.data.ID, patient: fullName(patient), doctor: doctor ? doctor.name : '', date, time, email: data && data.data && data.data.patient_email });
+      setBooked({ id: data && data.data && data.data.ID, patient: fullName(patient), doctor: doctor ? doctor.name : '', date, time, email: data && data.data && data.data.patient_email, fee: data && data.data && data.data.consultation_fee });
     } catch (err) {
       setError((err.response && err.response.data && err.response.data.message) || 'The appointment could not be booked. Please try again.');
     } finally {
@@ -166,6 +166,11 @@ const OpdBookAppointment = () => {
                   ? `${booked.patient} has no email address on file, so no confirmation email was sent. Please give them the date and time.`
                   : 'The confirmation email could not be sent. Please give the patient the date and time.'}
             </p>
+            {booked.fee > 0 && (
+              <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+                Send {booked.patient} to the cashier to pay the consultation fee of ₦{Number(booked.fee).toLocaleString('en-NG', { minimumFractionDigits: 2 })}.
+              </p>
+            )}
             <div className="mt-5 flex flex-col sm:flex-row justify-center gap-2">
               <Button variant="primary" onClick={bookAnother}>Book another patient</Button>
               <Link to="/"><Button variant="secondary" className="w-full">Back to OPD</Button></Link>

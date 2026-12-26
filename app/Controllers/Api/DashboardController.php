@@ -87,11 +87,17 @@ class DashboardController extends WP_REST_Controller
         }
 
         // Every other role used to get 403 "Invalid role" (administrator, desk
-        // officer, nurse, staff, inventory and pharmacy).
+        // officer, OPD, cashier, inventory and pharmacy).
         if (\HospitalManager\Services\AccessPolicy::allowsAll($user, 'view_hospital_stats')) {
             return new WP_REST_Response(array_merge(
                 ['role' => $roles[0] ?? ''],
                 DashboardService::getDashboardStats()
+            ), 200);
+        }
+        if (\HospitalManager\Services\AccessPolicy::canBill($user)) {
+            return new WP_REST_Response(array_merge(
+                ['role' => $roles[0] ?? ''],
+                \HospitalManager\Services\BillingService::summary()
             ), 200);
         }
         if (array_intersect($roles, ['inventory_manager', 'pharmacy_staff'])) {

@@ -12,6 +12,10 @@ export const notificationTarget = (n, hasAccess) => {
     if (!ref || !hasAccess('lab_dashboard')) return null;
     return { to: `/lab-investigations?view=${ref}`, label: type === 'lab_request' ? 'Open the request' : 'Open the report' };
   }
+  if (type === 'billing') {
+    if (!hasAccess('billing')) return null;
+    return ref ? { to: `/billing/bills/${ref}`, label: 'Open the bill' } : { to: '/billing', label: 'Open Billing' };
+  }
   if (type.startsWith('appointment')) {
     if (ref && hasAccess('appointments')) return { to: `/appointments/${ref}`, label: 'Open the appointment' };
     if (hasAccess('my_consultations')) return { to: '/consultations?tab=upcoming', label: 'Open My Consultations' };

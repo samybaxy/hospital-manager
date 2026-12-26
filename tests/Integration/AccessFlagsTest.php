@@ -15,7 +15,7 @@ use HospitalManager\Http\Routes\AccessRoutes;
  */
 class AccessFlagsTest extends TestCase
 {
-    const ROLES = ['administrator', 'developer', 'doctor', 'hospital_nurse', 'hospital_staff',
+    const ROLES = ['administrator', 'developer', 'doctor', 'hospital_cashier', 'hospital_opd',
                    'lab_tech', 'pharmacy_staff', 'inventory_manager', 'patient'];
 
     private $users = [];
@@ -142,7 +142,7 @@ class AccessFlagsTest extends TestCase
         $this->assertTrue($response['access']['add_visitation']);
         $this->assertTrue($response['access']['add_own_visits_only']);
 
-        foreach (['administrator', 'hospital_nurse'] as $role) {
+        foreach (['administrator'] as $role) {
             $data = $this->dispatch($role, 'GET', '/access')->get_data()['data'];
             $this->assertTrue($data['access']['edit_visitation'], $role);
             $this->assertFalse($data['access']['edit_own_visits_only'], $role);

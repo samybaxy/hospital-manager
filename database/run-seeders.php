@@ -147,8 +147,8 @@ function ensureRolesExist() {
         'patient' => 'Patient', 
         'lab_tech' => 'Laboratory Technician',
         'developer' => 'Developer',
-        'hospital_nurse' => 'Hospital Nurse',
-        'hospital_staff' => 'Hospital Staff',
+        'hospital_cashier' => 'Cashier',
+        'hospital_opd' => 'OPD Officer',
         'pharmacy_staff' => 'Pharmacy Staff',
         'inventory_manager' => 'Inventory Manager'
     ];

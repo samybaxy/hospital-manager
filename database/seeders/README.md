@@ -89,8 +89,8 @@ The seeders create one demo user per role, all with the password `demo1234`:
 | Doctor            | demo_doctor              | doctor@example.com            |
 | Patient           | demo_patient             | patient@example.com           |
 | Lab Technician    | demo_lab_tech            | lab_tech@example.com          |
-| Nurse             | demo_hospital_nurse      | hospital_nurse@example.com    |
-| Hospital Staff    | demo_hospital_staff      | hospital_staff@example.com    |
+| Cashier           | demo_hospital_cashier    | hospital_cashier@example.com  |
+| OPD Officer       | demo_hospital_opd        | hospital_opd@example.com      |
 | Pharmacy Staff    | demo_pharmacy_staff      | pharmacy_staff@example.com    |
 | Inventory Manager | demo_inventory_manager   | inventory_manager@example.com |
 | Developer         | demo_developer           | developer@example.com         |

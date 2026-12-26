@@ -79,7 +79,7 @@ class VisitationController extends BaseController
         try {
             $params = $request->get_params();
 
-            // Doctors (without a nurse/admin role) record visits under themselves.
+            // Doctors (without an admin role) record visits under themselves.
             // AccessPolicy already refused any other doctor_id; fill in an empty one.
             $user = wp_get_current_user();
             if (\HospitalManager\Services\AccessPolicy::doctorOwnOnly($user, 'add_visitation')) {

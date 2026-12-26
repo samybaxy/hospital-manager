@@ -28,8 +28,8 @@ class DoctorAvailabilityTest extends TestCase
         $this->doctor_user = $this->createUserWithRole('doctor');
         $this->doctor = $this->createTestDoctor(['user_id' => $this->doctor_user, 'first_name' => 'Ada', 'last_name' => 'Okafor', 'status' => 'active']);
         $this->other_doctor = $this->createTestDoctor(['user_id' => $this->createUserWithRole('doctor'), 'first_name' => 'Emeka', 'last_name' => 'Obi', 'status' => 'active']);
-        $this->staff = $this->createUserWithRole('hospital_staff');
-        $this->nurse = $this->createUserWithRole('hospital_nurse');
+        $this->staff = $this->createUserWithRole('hospital_opd');
+        $this->nurse = $this->createUserWithRole('hospital_cashier');
         $this->lab_tech = $this->createUserWithRole('lab_tech');
 
         $GLOBALS['wp_rest_server'] = null;

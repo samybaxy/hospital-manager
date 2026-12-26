@@ -83,8 +83,8 @@ class ResetSeeder extends Seeder
                 'patient', 
                 'lab_tech', 
                 'developer',
-                'hospital_nurse',
-                'hospital_staff',
+                'hospital_cashier',
+                'hospital_opd',
                 'pharmacy_staff',
                 'inventory_manager'
             ];

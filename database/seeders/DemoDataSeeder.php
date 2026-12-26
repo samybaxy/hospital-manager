@@ -23,8 +23,8 @@ class DemoDataSeeder extends Seeder
         'demo_doctor' => ['Chukwuemeka', 'Okafor'],
         'demo_patient' => ['Ngozi', 'Eze'],
         'demo_lab_tech' => ['Tunde', 'Bakare'],
-        'demo_hospital_nurse' => ['Blessing', 'Udoh'],
-        'demo_hospital_staff' => ['Ibrahim', 'Musa'],
+        'demo_hospital_cashier' => ['Blessing', 'Udoh'],
+        'demo_hospital_opd' => ['Ibrahim', 'Musa'],
         'demo_pharmacy_staff' => ['Folake', 'Adeyemi'],
         'demo_inventory_manager' => ['Kingsley', 'Obi'],
         'demo_developer' => ['Samuel', 'Dev'],
@@ -74,6 +74,7 @@ class DemoDataSeeder extends Seeder
         (new ChatSeeder())->createThread($doctor_user->ID, $patient_user->ID, 8, 3);
 
         $this->seedDemoNotifications();
+        $this->seedDemoBilling($patient);
 
         $this->log('Demo data linked successfully', 'success');
         return true;
@@ -318,6 +319,31 @@ class DemoDataSeeder extends Seeder
         ]);
     }
 
+    /**
+     * Demo fees (only if none are set) and the demo patient's upcoming consultations
+     * on their bill, so the cashier's desk has someone waiting to pay.
+     */
+    protected function seedDemoBilling($patient)
+    {
+        global $wpdb;
+        if (!class_exists('\\HospitalManager\\Services\\BillingService') || !$wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}hm_bills'")) {
+            return;
+        }
+        if (!get_option(\HospitalManager\Services\BillingService::FEES_OPTION)) {
+            \HospitalManager\Services\BillingService::saveFees(['consultation_fee' => 5000, 'registration_fee' => 1000]);
+            $wpdb->query("UPDATE {$wpdb->prefix}hm_lab_test_definitions SET cost = 2500 WHERE cost IS NULL OR cost < 100");
+        }
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->prefix}hm_appointments WHERE patient_id = %d AND appointment_date >= %s
+             AND status NOT IN ('cancelled','completed','no_show') ORDER BY appointment_date LIMIT 3",
+            $patient->ID, current_time('Y-m-d')
+        ));
+        foreach ($ids as $id) {
+            \HospitalManager\Services\BillingService::chargeAppointment((int) $id);
+        }
+        $this->log('Demo billing: ' . count($ids) . ' consultation charge(s) for the demo patient');
+    }
+
     protected function seedDemoNotifications()
     {
         global $wpdb;
@@ -330,8 +356,8 @@ class DemoDataSeeder extends Seeder
             'demo_administrator' => ['inventory_low_stock', 'system_maintenance', 'appointment_cancelled'],
             'demo_inventory_manager' => ['inventory_low_stock', 'inventory_low_stock'],
             'demo_pharmacy_staff' => ['prescription_ready', 'inventory_low_stock'],
-            'demo_hospital_nurse' => ['appointment_reminder', 'system_maintenance'],
-            'demo_hospital_staff' => ['system_maintenance'],
+            'demo_hospital_cashier' => ['system_maintenance'],
+            'demo_hospital_opd' => ['system_maintenance'],
             'demo_developer' => ['system_maintenance'],
         ];
 

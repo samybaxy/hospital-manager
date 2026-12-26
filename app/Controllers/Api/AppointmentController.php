@@ -420,6 +420,15 @@ class AppointmentController extends BaseController
             if ($requested_patient_id) {
                 $this->notifyPatientOfBooking($appointment->ID, $patient_id, $doctor_id, $date, $time);
             }
+            // The consultation fee goes on the patient's bill for the cashier (never blocks the booking)
+            $consultation_fee = null;
+            try {
+                if (\HospitalManager\Services\BillingService::chargeAppointment($appointment->ID)) {
+                    $consultation_fee = \HospitalManager\Services\BillingService::fees()['consultation_fee'];
+                }
+            } catch (\Throwable $e) {
+                error_log('Hospital Manager: consultation charge failed: ' . $e->getMessage());
+            }
             // And a confirmation email with the booking and their details (never blocks the booking)
             $patient_email = 'failed';
             try {
@@ -441,6 +450,7 @@ class AppointmentController extends BaseController
                     'status' => $appointment->status,
                     'created_at' => $appointment->created_at,
                     'patient_email' => $patient_email, // sent | no_email | failed
+                    'consultation_fee' => $consultation_fee, // charged to the patient's bill, or null
                 ]
             ], 201);
         } catch (\Exception $e) {
@@ -504,6 +514,11 @@ class AppointmentController extends BaseController
         $body = $appointment->toArray();
         // Cancelled: email the patient too (never blocks the cancellation)
         if ($status_changed && $status === 'cancelled') {
+            try {
+                \HospitalManager\Services\BillingService::voidChargeFor('consultation', (int) $appointment_id, 'Appointment cancelled');
+            } catch (\Throwable $e) {
+                error_log('Hospital Manager: voiding the consultation charge failed: ' . $e->getMessage());
+            }
             $body['patient_email'] = 'failed';
             try {
                 $body['patient_email'] = \HospitalManager\Services\MailService::sendAppointmentCancelled(

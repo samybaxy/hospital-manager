@@ -30,7 +30,7 @@ class NotificationFlowsTest extends TestCase
     public function setUp(): void
     {
         parent::setUp();
-        $this->staff = $this->createUserWithRole('hospital_staff');
+        $this->staff = $this->createUserWithRole('hospital_opd');
         $this->doctor_user = $this->createUserWithRole('doctor');
         $this->doctor = $this->createTestDoctor(['user_id' => $this->doctor_user, 'first_name' => 'Ada', 'last_name' => 'Okafor', 'status' => 'active']);
         $this->patient_user = $this->createUserWithRole('patient');

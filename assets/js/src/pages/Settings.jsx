@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import { api } from '../services/apiService';
+import FeesSettings from '../components/billing/FeesSettings';
 
 const inputClass = 'block w-full min-h-11 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-primary-500';
 const EMPTY = { name: '', phone: '', address: '', email: '' };
@@ -107,6 +108,8 @@ const Settings = () => {
           </form>
         )}
       </Card>
+
+      <FeesSettings />
 
       <Card title="Email delivery">
         <p className="-mt-1 pb-4 text-sm text-gray-500">

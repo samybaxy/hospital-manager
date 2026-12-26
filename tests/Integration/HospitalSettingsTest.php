@@ -47,7 +47,7 @@ class HospitalSettingsTest extends TestCase
 
     public function test_only_administrators_can_read_change_or_test()
     {
-        foreach (['hospital_staff', 'doctor', 'patient', 'lab_tech', 'hospital_nurse'] as $role) {
+        foreach (['hospital_opd', 'doctor', 'patient', 'lab_tech', 'hospital_cashier'] as $role) {
             $user = $this->createUserWithRole($role);
             $this->assertSame(403, $this->as($user, 'GET', '/settings/hospital')->get_status(), $role);
             $this->assertSame(403, $this->as($user, 'PUT', '/settings/hospital', ['phone' => '1'])->get_status(), $role);

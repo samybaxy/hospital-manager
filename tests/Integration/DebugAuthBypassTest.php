@@ -241,7 +241,7 @@ class DebugAuthBypassTest extends TestCase
     public function test_only_doctors_and_administrators_can_write_doctors_in_every_environment()
     {
         $before = $this->doctorCount();
-        foreach (['patient', 'hospital_nurse', 'hospital_staff', 'lab_tech'] as $role) {
+        foreach (['patient', 'hospital_cashier', 'hospital_opd', 'lab_tech'] as $role) {
             wp_set_current_user($this->createUserWithRole($role));
             $this->assertSame(403, $this->dispatch('POST', '/doctors', [], $this->doctorBody())->get_status(), $role);
         }

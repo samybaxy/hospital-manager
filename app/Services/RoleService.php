@@ -7,8 +7,12 @@ class RoleService extends BaseService
     // Hospital roles
     const ROLE_ADMIN = 'administrator';
     const ROLE_DOCTOR = 'doctor';
-    const ROLE_NURSE = 'hospital_nurse';
-    const ROLE_STAFF = 'hospital_staff';
+    const ROLE_CASHIER = 'hospital_cashier';
+    const ROLE_OPD = 'hospital_opd';
+
+    /** Earlier role names, moved to their replacements by migrateLegacyRoles(). */
+    const LEGACY_ROLES = ['hospital_staff' => 'hospital_opd', 'hospital_nurse' => 'hospital_cashier'];
+    const LEGACY_DEMO_LOGINS = ['demo_hospital_staff' => 'demo_hospital_opd', 'demo_hospital_nurse' => 'demo_hospital_cashier'];
     const ROLE_PATIENT = 'patient';
     const ROLE_LAB_TECH = 'lab_tech';
     const ROLE_DESK_OFFICER = 'developer';
@@ -101,23 +105,12 @@ class RoleService extends BaseService
                 'add_lab_results',
                 'edit_lab_results',
             ],
-            self::ROLE_NURSE => [
-                'inventory_view',
-                'inventory_critical_items',
-                'access_patients',
-                'access_doctors',
-                'access_departments',
-                'access_appointments',
-                'access_visitations',
-                'access_chat',
+            // Takes payments: bills, receipts, today's takings. No clinical records.
+            self::ROLE_CASHIER => [
+                'access_billing',
                 'access_notifications',
-                'access_lab_dashboard',
-                'edit_patients',
-                'schedule_appointments',
-                'add_visitation',
-                'edit_visitation',
             ],
-            self::ROLE_STAFF => [
+            self::ROLE_OPD => [
                 'inventory_view',
                 'access_patients',
                 'access_doctors',
@@ -170,10 +163,47 @@ class RoleService extends BaseService
     public static function initializeRoles()
     {
         self::add_roles();
+        self::migrateLegacyRoles();
         self::initializeInventoryRoles();
         
         // Sync all role capabilities to ensure consistency
         self::syncRoleCapabilities();
+    }
+
+    /**
+     * hospital_staff became hospital_opd (OPD officer) and hospital_nurse became
+     * hospital_cashier. Move users on the old roles to the new ones, drop the old
+     * roles, and rename the demo accounts (staging) to match. Safe to run again.
+     */
+    public static function migrateLegacyRoles()
+    {
+        global $wpdb;
+        foreach (self::LEGACY_ROLES as $old => $new) {
+            if (!get_role($new)) {
+                continue;
+            }
+            foreach (get_users(['role' => $old]) as $user) {
+                $user->add_role($new);
+                $user->remove_role($old);
+            }
+            if (get_role($old)) {
+                remove_role($old);
+            }
+        }
+        foreach (self::LEGACY_DEMO_LOGINS as $old => $new) {
+            $id = username_exists($old);
+            if (!$id || username_exists($new)) {
+                continue;
+            }
+            $changes = ['user_login' => $new, 'user_nicename' => sanitize_title($new)];
+            $old_email = str_replace('demo_', '', $old) . '@example.com';
+            $user = get_userdata($id);
+            if ($user && $user->user_email === $old_email && !email_exists(str_replace('demo_', '', $new) . '@example.com')) {
+                $changes['user_email'] = str_replace('demo_', '', $new) . '@example.com';
+            }
+            $wpdb->update($wpdb->users, $changes, ['ID' => $id]);
+            clean_user_cache($id);
+        }
     }
 
     /**
@@ -251,7 +281,7 @@ class RoleService extends BaseService
         add_role('doctor', 'Doctor', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => false, // patients are registered by front desk and nurses
+            'create_patients' => false, // patients are registered by the OPD
             'edit_patient' => false,
             'delete_patients' => false,
             'edit_doctors' => false,
@@ -362,38 +392,16 @@ class RoleService extends BaseService
             'access_lab_dashboard' => true,
         ]);
         
-        // Add Hospital Nurse role
-        add_role('hospital_nurse', 'Hospital Nurse', [
+        // Cashier: takes payments (Billing). No clinical records.
+        add_role('hospital_cashier', 'Cashier', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => true,
-            'edit_patients' => true,
-            'edit_doctors' => false,
-            'delete_patients' => false,
-            'schedule_appointments' => true,
-            'add_lab_results' => false,
-            'edit_lab_results' => false,
-            'delete_lab_results' => false,
-            'add_visitation' => true,
-            'edit_visitation' => true,
-            'access_patients' => true,
-            'access_doctors' => true,
-            'access_departments' => true,
-            'access_appointments' => true,
-            'access_visitations' => true,
-            'access_chat' => true,
+            'access_billing' => true,
             'access_notifications' => true,
-            'access_audit_log' => false,
-            'access_billing' => false,
-            'access_inventory' => false,
-            'access_reports' => true,
-            'access_statistics' => false,
-            'access_settings' => false,
-            'access_lab_dashboard' => false,
         ]);
-        
-        // Add Hospital Staff role
-        add_role('hospital_staff', 'Hospital Staff', [
+
+        // OPD officer: runs the outpatient department (registration, booking, the day's queue)
+        add_role('hospital_opd', 'OPD Officer', [
             'read' => true,
             'access_hospital_manager' => true,
             'create_patients' => true,
@@ -477,8 +485,8 @@ class RoleService extends BaseService
             'developer' => self::getRolePermissions(self::ROLE_DESK_OFFICER),
         ];
 
-        $existing_roles['hospital_nurse'] = self::getRolePermissions(self::ROLE_NURSE);
-        $existing_roles['hospital_staff'] = self::getRolePermissions(self::ROLE_STAFF);
+        $existing_roles['hospital_cashier'] = self::getRolePermissions(self::ROLE_CASHIER);
+        $existing_roles['hospital_opd'] = self::getRolePermissions(self::ROLE_OPD);
         
         foreach ($existing_roles as $role_name => $permissions) {
             $role = get_role($role_name);
@@ -690,8 +698,8 @@ class RoleService extends BaseService
             self::ROLE_INVENTORY_MANAGER => 'Inventory Manager',
             self::ROLE_PHARMACY => 'Pharmacy Staff',
             self::ROLE_DOCTOR => 'Doctor',
-            self::ROLE_NURSE => 'Nurse',
-            self::ROLE_STAFF => 'Hospital Staff',
+            self::ROLE_CASHIER => 'Cashier',
+            self::ROLE_OPD => 'OPD Officer',
             self::ROLE_LAB_TECH => 'Lab Technician',
             self::ROLE_DESK_OFFICER => 'Developer',
             self::ROLE_PATIENT => 'Patient',
@@ -707,8 +715,8 @@ class RoleService extends BaseService
             self::ROLE_INVENTORY_MANAGER,
             self::ROLE_PHARMACY,
             self::ROLE_DOCTOR,
-            self::ROLE_NURSE,
-            self::ROLE_STAFF,
+            self::ROLE_CASHIER,
+            self::ROLE_OPD,
             self::ROLE_LAB_TECH,
             self::ROLE_DESK_OFFICER,
             self::ROLE_PATIENT,
@@ -728,8 +736,8 @@ class RoleService extends BaseService
         $all_roles = [
             self::ROLE_ADMIN,
             self::ROLE_DOCTOR,
-            self::ROLE_NURSE,
-            self::ROLE_STAFF,
+            self::ROLE_CASHIER,
+            self::ROLE_OPD,
             self::ROLE_PATIENT,
             self::ROLE_LAB_TECH,
             self::ROLE_DESK_OFFICER,

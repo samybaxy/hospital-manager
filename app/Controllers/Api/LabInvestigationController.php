@@ -476,6 +476,13 @@ class LabInvestigationController extends BaseController
             return $this->error('Failed to create the lab request: ' . $e->getMessage(), 500);
         }
 
+        // The tests go on the patient's bill for the cashier
+        try {
+            \HospitalManager\Services\BillingService::chargeLabRequests($created);
+        } catch (\Throwable $e) {
+            error_log('LabInvestigationController::create_investigation - lab charge failed: ' . $e->getMessage());
+        }
+
         try {
             LabResultService::notifyLabRequest($created);
         } catch (\Exception $e) {

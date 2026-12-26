@@ -20,7 +20,7 @@ if (!get_option('hospital_manager_delete_data_on_uninstall')) {
 require_once __DIR__ . '/database/migrations/create_hospital_tables.php';
 CreateHospitalTables::down();
 
-foreach (['doctor', 'patient', 'receptionist', 'lab_tech', 'hospital_nurse', 'hospital_staff',
+foreach (['doctor', 'patient', 'receptionist', 'lab_tech', 'hospital_cashier', 'hospital_opd', 'hospital_nurse', 'hospital_staff',
           'pharmacy_staff', 'inventory_manager'] as $role) {
     remove_role($role);
 }

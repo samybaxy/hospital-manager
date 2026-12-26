@@ -197,19 +197,19 @@ class UserAccessService {
   }
 
   /**
-   * Check if user is hospital nurse
-   * @returns {boolean} - Whether current user is hospital nurse
+   * Check if user is a cashier
+   * @returns {boolean} - Whether current user is a cashier
    */
-  isNurse() {
-    return this.getRole() === 'hospital_nurse';
+  isCashier() {
+    return this.getRole() === 'hospital_cashier';
   }
 
   /**
-   * Check if user is hospital staff
-   * @returns {boolean} - Whether current user is hospital staff
+   * Check if user is an OPD (outpatient department) officer
+   * @returns {boolean} - Whether current user is an OPD officer
    */
-  isHospitalStaff() {
-    return this.getRole() === 'hospital_staff';
+  isOpd() {
+    return this.getRole() === 'hospital_opd';
   }
 
   /**
@@ -239,8 +239,8 @@ class UserAccessService {
       'patient': 'Patient',
       'lab_tech': 'Lab Technician',
       'developer': 'Developer',
-      'hospital_nurse': 'Hospital Nurse',
-      'hospital_staff': 'Hospital Staff',
+      'hospital_cashier': 'Cashier',
+      'hospital_opd': 'OPD Officer',
       'pharmacy_staff': 'Pharmacy Staff',
       'inventory_manager': 'Inventory Manager'
     };

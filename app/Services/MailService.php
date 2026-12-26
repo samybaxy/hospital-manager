@@ -212,6 +212,69 @@ class MailService
      *
      * @return array{0: ?array, 1: ?\WP_User}
      */
+    /**
+     * Payment receipt: amount and receipt number up front, what was paid for,
+     * and what is still owed.
+     *
+     * @return string 'sent', 'no_email' or 'failed'
+     */
+    public static function sendReceipt($payment_id)
+    {
+        $receipt = BillingService::receipt($payment_id);
+        if (!$receipt || !$receipt['bill']) {
+            return 'failed';
+        }
+        $pay = $receipt['payment'];
+        $bill = $receipt['bill'];
+        $user = !empty($bill['patient_user_id']) ? get_userdata((int) $bill['patient_user_id']) : null;
+        if (!$user || !is_email($user->user_email)) {
+            return 'no_email';
+        }
+
+        $hospital = $receipt['hospital'];
+        $money = [BillingService::class, 'money'];
+        $when = date_i18n('j F Y, g:i A', strtotime($pay['received_at']));
+        $first = strtok($bill['patient_name'], ' ') ?: $bill['patient_name'];
+
+        $details = array_filter([
+            'Receipt number' => $pay['receipt_number'],
+            'Date' => $when,
+            'Amount paid' => $money($pay['amount']),
+            'Paid by' => $pay['method_label'] . ($pay['reference'] ? ' (' . $pay['reference'] . ')' : ''),
+            'Patient' => $bill['patient_name'] . ' (#' . $bill['patient_id'] . ')',
+            'Bill' => $bill['bill_number'],
+            'Received by' => $pay['received_by_name'] ?: null,
+        ]);
+        $items = [];
+        foreach ($bill['items'] as $item) {
+            if ($item['status'] === 'active') {
+                $items[$item['description'] . ($item['quantity'] > 1 ? ' × ' . $item['quantity'] : '')] = $money($item['amount']);
+            }
+        }
+        $items['Total'] = $money($bill['total']);
+        $items['Paid so far'] = $money($bill['paid']);
+        $items['Balance'] = $bill['balance'] > 0 ? $money($bill['balance']) : 'Fully paid';
+
+        $subject = sprintf('Payment receipt %s: %s', $pay['receipt_number'], $money($pay['amount']));
+        $html = self::layout($hospital, 'Payment received', [
+            self::paragraph('Hello ' . esc_html($first) . ','),
+            self::paragraph('Thank you. We received your payment at ' . esc_html($hospital['name']) . '. Keep this email as your receipt.'),
+            self::highlight($money($pay['amount']), '', $pay['receipt_number'] . ' · ' . $pay['method_label']),
+            self::table('Receipt', $details),
+            self::table('Charges on ' . $bill['bill_number'], $items),
+            $bill['balance'] > 0
+                ? self::notice('A balance of ' . $money($bill['balance']) . ' is still due on this bill. Please pay it at the cash desk.')
+                : '',
+            self::paragraph('Questions about this payment? '
+                . ($hospital['phone'] ? 'Call us on ' . esc_html($hospital['phone']) . ' and quote ' . esc_html($pay['receipt_number']) . '.' : 'Ask at the cash desk and quote ' . esc_html($pay['receipt_number']) . '.'), true),
+        ]);
+        $text = "Hello {$first},\n\nThank you. We received your payment at {$hospital['name']}.\n\n"
+            . self::textTable('RECEIPT', $details) . "\n"
+            . self::textTable('CHARGES ON ' . $bill['bill_number'], $items) . "\n{$hospital['name']}\n";
+
+        return self::send($user->user_email, $subject, $html, $text) ? 'sent' : 'failed';
+    }
+
     private static function appointmentFor($appointment_id)
     {
         global $wpdb;
