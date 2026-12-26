@@ -248,6 +248,15 @@ class BillingTest extends TestCase
         $this->assertEquals(3000, $summary['by_method']['cash']['amount']);
         $this->assertEquals(2000, $summary['by_method']['pos']['amount']);
         $this->assertSame(1, $summary['bills_paid_today']);
+        // Dashboard charts: last 7 days by day, method and service
+        $trends = $summary['trends'];
+        $this->assertCount(7, $trends['daily']);
+        $this->assertSame(current_time('Y-m-d'), $trends['daily'][6]['date']);
+        $this->assertEquals(5000, $trends['daily'][6]['amount']);
+        $this->assertSame(2, $trends['daily'][6]['receipts']);
+        $this->assertEquals(5000, $trends['total']);
+        $this->assertEquals(2000, $trends['by_method']['pos']['amount']);
+        $this->assertEquals(5000, $trends['by_service']['other']['amount']);
         $this->assertSame(2, $this->as($this->cashier, 'GET', '/billing/payments')->get_data()['count']);
         // Each dashboard tile opens its own list: settled bills, receipts, takings by method
         $today = current_time('Y-m-d');

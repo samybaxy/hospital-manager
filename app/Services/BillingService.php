@@ -659,8 +659,10 @@ class BillingService
              WHERE DATE(pay.received_at) = %s ORDER BY pay.ID DESC LIMIT 10", $today
         ), ARRAY_A) ?: [];
 
+        $trends = self::trends(7);
         return [
             'date' => $today,
+            'trends' => $trends,
             'outstanding_bills' => (int) $outstanding->bills,
             'outstanding_amount' => round((float) $outstanding->amount, 2),
             'collected_today' => round((float) $takings->amount, 2),
@@ -673,6 +675,78 @@ class BillingService
                 $shaped['patient_name'] = trim($r['first_name'] . ' ' . $r['last_name']);
                 return $shaped;
             }, $recent),
+        ];
+    }
+
+    /**
+     * The last N days for the cash desk charts: money collected per day, the split by
+     * payment method, and what was billed by service (consultation, lab, registration,
+     * desk charges). Voided payments, items and bills are left out.
+     */
+    public static function trends($days = 7)
+    {
+        global $wpdb;
+        $p = $wpdb->prefix;
+        $days = max(1, min(31, (int) $days));
+        $end = current_time('Y-m-d');
+        $start = gmdate('Y-m-d', strtotime($end . ' -' . ($days - 1) . ' days'));
+
+        $daily = [];
+        for ($i = 0; $i < $days; $i++) {
+            $d = gmdate('Y-m-d', strtotime($start . " +{$i} days"));
+            $daily[$d] = ['date' => $d, 'amount' => 0.0, 'receipts' => 0];
+        }
+        foreach ($wpdb->get_results($wpdb->prepare(
+            "SELECT DATE(received_at) AS d, COUNT(*) AS n, SUM(amount) AS amount FROM {$p}hm_payments
+             WHERE status = 'valid' AND DATE(received_at) BETWEEN %s AND %s GROUP BY DATE(received_at)", $start, $end
+        )) ?: [] as $row) {
+            if (isset($daily[$row->d])) {
+                $daily[$row->d]['amount'] = round((float) $row->amount, 2);
+                $daily[$row->d]['receipts'] = (int) $row->n;
+            }
+        }
+
+        $by_method = [];
+        foreach (self::METHODS as $key => $label) {
+            $by_method[$key] = ['label' => $label, 'amount' => 0.0, 'count' => 0];
+        }
+        foreach ($wpdb->get_results($wpdb->prepare(
+            "SELECT method, COUNT(*) AS n, SUM(amount) AS amount FROM {$p}hm_payments
+             WHERE status = 'valid' AND DATE(received_at) BETWEEN %s AND %s GROUP BY method", $start, $end
+        )) ?: [] as $row) {
+            if (isset($by_method[$row->method])) {
+                $by_method[$row->method]['amount'] = round((float) $row->amount, 2);
+                $by_method[$row->method]['count'] = (int) $row->n;
+            }
+        }
+
+        $services = [
+            'consultation' => 'Consultations', 'lab' => 'Lab tests',
+            'registration' => 'Registration', 'other' => 'Desk charges',
+        ];
+        $by_service = [];
+        foreach ($services as $key => $label) {
+            $by_service[$key] = ['label' => $label, 'amount' => 0.0, 'count' => 0];
+        }
+        foreach ($wpdb->get_results($wpdb->prepare(
+            "SELECT i.item_type, COUNT(*) AS n, SUM(i.amount) AS amount FROM {$p}hm_bill_items i
+             JOIN {$p}hm_bills b ON b.ID = i.bill_id
+             WHERE i.status = 'active' AND b.status <> 'void' AND DATE(i.created_at) BETWEEN %s AND %s
+             GROUP BY i.item_type", $start, $end
+        )) ?: [] as $row) {
+            $key = isset($by_service[$row->item_type]) ? $row->item_type : 'other';
+            $by_service[$key]['amount'] = round($by_service[$key]['amount'] + (float) $row->amount, 2);
+            $by_service[$key]['count'] += (int) $row->n;
+        }
+
+        return [
+            'from' => $start,
+            'to' => $end,
+            'days' => $days,
+            'total' => round(array_sum(array_column($daily, 'amount')), 2),
+            'daily' => array_values($daily),
+            'by_method' => $by_method,
+            'by_service' => $by_service,
         ];
     }
 

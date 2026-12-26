@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import Card from './Card';
 import Button from './Button';
 import { api } from '../services/apiService';
-import { money, QueueBill, timeOnly } from './billing/billingUtils';
+import { money, timeOnly } from './billing/billingUtils';
+import { DailyBars, MethodDonut, ServiceBars } from './billing/CashCharts';
 
 const Stat = ({ value, label, hint, to, tone = 'text-gray-900' }) => {
   const body = (
@@ -18,8 +19,8 @@ const Stat = ({ value, label, hint, to, tone = 'text-gray-900' }) => {
 };
 
 /**
- * The cash desk: who is waiting to pay (consultations, lab tests, registration and
- * desk charges), today's takings by payment method, and the receipts issued today.
+ * The cash desk: today's figures, charts of the last 7 days (money collected per day,
+ * how patients paid, what was billed by service), today's takings and receipts.
  * Refreshes every 30 seconds and when a notification arrives.
  */
 const CashierDashboard = () => {
@@ -71,32 +72,35 @@ const CashierDashboard = () => {
       {error && <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Stat value={data ? data.outstanding_bills : '–'} label="Waiting to pay" hint={data ? money(data.outstanding_amount) + ' due' : ''} to="/billing" tone="text-red-700" />
         <Stat value={data ? data.bills_paid_today : '–'} label="Bills settled today" hint="View bills" to="/billing?tab=settled" tone="text-emerald-700" />
         <Stat value={data ? data.receipts_today : '–'} label="Receipts issued today" hint="View receipts" to="/billing?tab=payments" />
         <Stat value={data ? money(data.collected_today) : '–'} label="Total bills collected today" hint="By payment method" to="/billing?tab=takings" tone="text-emerald-700" />
+        <Stat value={data ? money(data.trends.total) : '–'} label="Collected, last 7 days" hint={data ? `${data.trends.daily.reduce((n, d) => n + d.receipts, 0)} receipts` : ''} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <Card title="Waiting to Pay">
-            <div className="flex items-center gap-2 pb-2">
-              <p className="text-xs text-gray-500">Oldest first. Lab tests are done once they are paid.</p>
+        <div className="space-y-6 lg:col-span-2">
+          <Card title="Collected, Last 7 Days">
+            <div className="flex items-center gap-2 pb-3">
+              <p className="text-xs text-gray-500">Payments received each day. Hover a bar for the figures.</p>
               <span className="ml-auto text-xs text-gray-500">
                 {updatedAt ? `Updated ${updatedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'Loading…'}
               </span>
               <button type="button" onClick={load} className="min-h-11 sm:min-h-9 px-2 text-sm text-blue-600 hover:text-blue-800">Refresh</button>
             </div>
-            {!data ? (
-              <p className="py-6 text-center text-gray-500">Loading…</p>
-            ) : data.queue.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nobody is waiting to pay.</p>
-            ) : (
-              <ul className="divide-y divide-gray-100">
-                {data.queue.map((b) => <QueueBill key={b.id} b={b} />)}
-              </ul>
-            )}
+            {!data ? <p className="py-6 text-center text-gray-500">Loading…</p> : <DailyBars daily={data.trends.daily} />}
           </Card>
+
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <Card title="How Patients Paid">
+              <p className="pb-3 text-xs text-gray-500">Last 7 days, by payment method.</p>
+              {!data ? <p className="py-6 text-center text-gray-500">Loading…</p> : <MethodDonut byMethod={data.trends.by_method} />}
+            </Card>
+            <Card title="Billed by Service">
+              <p className="pb-3 text-xs text-gray-500">Last 7 days. The small number is how many charges.</p>
+              {!data ? <p className="py-6 text-center text-gray-500">Loading…</p> : <ServiceBars byService={data.trends.by_service} />}
+            </Card>
+          </div>
         </div>
 
         <div className="space-y-6">
