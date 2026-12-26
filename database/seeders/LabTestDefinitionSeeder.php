@@ -1131,9 +1131,17 @@ class LabTestDefinitionSeeder extends Seeder
             $count++;
         }
         
+        $count += $this->ensureStandardTests();
         $this->log("Created {$count} lab test definitions", 'success');
     }
     
+    /** Tests every install gets (malaria, ...), also added by the schema upgrade. */
+    private function ensureStandardTests()
+    {
+        require_once dirname(__DIR__) . '/migrations/lab_catalogue.php';
+        return \HospitalManagerLabCatalogue::ensure();
+    }
+
     /**
      * Insert or update test definition
      * 

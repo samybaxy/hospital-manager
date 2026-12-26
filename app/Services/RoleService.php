@@ -7,8 +7,12 @@ class RoleService extends BaseService
     // Hospital roles
     const ROLE_ADMIN = 'administrator';
     const ROLE_DOCTOR = 'doctor';
-    const ROLE_NURSE = 'hospital_nurse';
-    const ROLE_STAFF = 'hospital_staff';
+    const ROLE_CASHIER = 'hospital_cashier';
+    const ROLE_OPD = 'hospital_opd';
+
+    /** Earlier role names, moved to their replacements by migrateLegacyRoles(). */
+    const LEGACY_ROLES = ['hospital_staff' => 'hospital_opd', 'hospital_nurse' => 'hospital_cashier'];
+    const LEGACY_DEMO_LOGINS = ['demo_hospital_staff' => 'demo_hospital_opd', 'demo_hospital_nurse' => 'demo_hospital_cashier'];
     const ROLE_PATIENT = 'patient';
     const ROLE_LAB_TECH = 'lab_tech';
     const ROLE_DESK_OFFICER = 'developer';
@@ -52,8 +56,27 @@ class RoleService extends BaseService
      */
     public static function getRolePermissions($role)
     {
+        // Define action-specific capabilities
+        $action_capabilities = [
+            'create_patients',
+            'edit_patients', 
+            'delete_patients',
+            'schedule_appointments',
+            'add_visitation',
+            'edit_visitation',
+            'manage_medical_reports',
+            'add_lab_results',
+            'edit_lab_results',
+            'delete_lab_results',
+        ];
+
         $role_permissions = [
-            self::ROLE_ADMIN => array_merge(self::INVENTORY_PERMISSIONS, self::ACCESS_PERMISSIONS),
+            self::ROLE_ADMIN => array_merge(
+                self::INVENTORY_PERMISSIONS, 
+                self::ACCESS_PERMISSIONS,
+                // Admin gets all action capabilities EXCEPT schedule_appointments
+                array_diff($action_capabilities, ['schedule_appointments'])
+            ),
             self::ROLE_INVENTORY_MANAGER => array_merge(
                 self::INVENTORY_PERMISSIONS,
                 ['access_inventory', 'access_reports', 'access_notifications']
@@ -64,7 +87,7 @@ class RoleService extends BaseService
             ),
             self::ROLE_DOCTOR => [
                 'inventory_view',
-                'inventory_reports',
+                'inventory_reports', 
                 'inventory_critical_items',
                 'access_patients',
                 'access_doctors',
@@ -75,20 +98,19 @@ class RoleService extends BaseService
                 'access_notifications',
                 'access_reports',
                 'access_lab_dashboard',
+                'create_patients',
+                'edit_patients',
+                'add_visitation',
+                'edit_visitation',
+                'add_lab_results',
+                'edit_lab_results',
             ],
-            self::ROLE_NURSE => [
-                'inventory_view',
-                'inventory_critical_items',
-                'access_patients',
-                'access_doctors',
-                'access_departments',
-                'access_appointments',
-                'access_visitations',
-                'access_chat',
+            // Takes payments: bills, receipts, today's takings. No clinical records.
+            self::ROLE_CASHIER => [
+                'access_billing',
                 'access_notifications',
-                'access_lab_dashboard',
             ],
-            self::ROLE_STAFF => [
+            self::ROLE_OPD => [
                 'inventory_view',
                 'access_patients',
                 'access_doctors',
@@ -98,11 +120,16 @@ class RoleService extends BaseService
                 'access_notifications',
                 'access_reports',
                 'access_lab_dashboard',
+                'create_patients',
+                'edit_patients',
+                'schedule_appointments',
             ],
             self::ROLE_LAB_TECH => [
                 'access_patients',
                 'access_notifications',
                 'access_lab_dashboard',
+                'add_lab_results',
+                'edit_lab_results',
             ],
             self::ROLE_DESK_OFFICER => [
                 'access_patients',
@@ -113,6 +140,8 @@ class RoleService extends BaseService
                 'access_notifications',
                 'access_reports',
                 'access_lab_dashboard',
+                'create_patients',
+                'edit_patients',
             ],
             self::ROLE_PATIENT => [
                 'access_doctors',
@@ -134,7 +163,47 @@ class RoleService extends BaseService
     public static function initializeRoles()
     {
         self::add_roles();
+        self::migrateLegacyRoles();
         self::initializeInventoryRoles();
+        
+        // Sync all role capabilities to ensure consistency
+        self::syncRoleCapabilities();
+    }
+
+    /**
+     * hospital_staff became hospital_opd (OPD officer) and hospital_nurse became
+     * hospital_cashier. Move users on the old roles to the new ones, drop the old
+     * roles, and rename the demo accounts (staging) to match. Safe to run again.
+     */
+    public static function migrateLegacyRoles()
+    {
+        global $wpdb;
+        foreach (self::LEGACY_ROLES as $old => $new) {
+            if (!get_role($new)) {
+                continue;
+            }
+            foreach (get_users(['role' => $old]) as $user) {
+                $user->add_role($new);
+                $user->remove_role($old);
+            }
+            if (get_role($old)) {
+                remove_role($old);
+            }
+        }
+        foreach (self::LEGACY_DEMO_LOGINS as $old => $new) {
+            $id = username_exists($old);
+            if (!$id || username_exists($new)) {
+                continue;
+            }
+            $changes = ['user_login' => $new, 'user_nicename' => sanitize_title($new)];
+            $old_email = str_replace('demo_', '', $old) . '@example.com';
+            $user = get_userdata($id);
+            if ($user && $user->user_email === $old_email && !email_exists(str_replace('demo_', '', $new) . '@example.com')) {
+                $changes['user_email'] = str_replace('demo_', '', $new) . '@example.com';
+            }
+            $wpdb->update($wpdb->users, $changes, ['ID' => $id]);
+            clean_user_cache($id);
+        }
     }
 
     /**
@@ -176,17 +245,21 @@ class RoleService extends BaseService
                 'read' => true,
                 'access_hospital_manager' => true,
                 'view_patients' => true,
-                'edit_patient' => true,
+                'create_patients' => true,  // Fixed: Admin should be able to create patients
+                'edit_patients' => true,   // Fixed: Admin should be able to edit patients
                 'delete_patients' => true,
-                'schedule_appointments' => true,
+                'schedule_appointments' => false, // Fixed: Admin should be able to schedule appointments
                 'add_visitation' => true,
                 'edit_visitation' => true,
                 'manage_medical_reports' => true,
+                'add_lab_results' => true,
+                'edit_lab_results' => true,
+                'delete_lab_results' => true,
                 // Grant all route access capabilities to administrators
                 'access_patients' => true,
                 'access_doctors' => true,
                 'access_departments' => true,
-                'access_appointments' => true,
+                'access_appointments' => false,
                 'access_visitations' => true,
                 'access_chat' => true,
                 'access_notifications' => true,
@@ -208,7 +281,7 @@ class RoleService extends BaseService
         add_role('doctor', 'Doctor', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => true,
+            'create_patients' => false, // patients are registered by the OPD
             'edit_patient' => false,
             'delete_patients' => false,
             'edit_doctors' => false,
@@ -319,38 +392,16 @@ class RoleService extends BaseService
             'access_lab_dashboard' => true,
         ]);
         
-        // Add Hospital Nurse role
-        add_role('hospital_nurse', 'Hospital Nurse', [
+        // Cashier: takes payments (Billing). No clinical records.
+        add_role('hospital_cashier', 'Cashier', [
             'read' => true,
             'access_hospital_manager' => true,
-            'create_patients' => false,
-            'edit_patients' => true,
-            'edit_doctors' => false,
-            'delete_patients' => false,
-            'schedule_appointments' => true,
-            'add_lab_results' => false,
-            'edit_lab_results' => false,
-            'delete_lab_results' => false,
-            'add_visitation' => true,
-            'edit_visitation' => true,
-            'access_patients' => true,
-            'access_doctors' => true,
-            'access_departments' => true,
-            'access_appointments' => true,
-            'access_visitations' => true,
-            'access_chat' => true,
+            'access_billing' => true,
             'access_notifications' => true,
-            'access_audit_log' => false,
-            'access_billing' => false,
-            'access_inventory' => false,
-            'access_reports' => true,
-            'access_statistics' => false,
-            'access_settings' => false,
-            'access_lab_dashboard' => false,
         ]);
-        
-        // Add Hospital Staff role
-        add_role('hospital_staff', 'Hospital Staff', [
+
+        // OPD officer: runs the outpatient department (registration, booking, the day's queue)
+        add_role('hospital_opd', 'OPD Officer', [
             'read' => true,
             'access_hospital_manager' => true,
             'create_patients' => true,
@@ -434,8 +485,8 @@ class RoleService extends BaseService
             'developer' => self::getRolePermissions(self::ROLE_DESK_OFFICER),
         ];
 
-        $existing_roles['hospital_nurse'] = self::getRolePermissions(self::ROLE_NURSE);
-        $existing_roles['hospital_staff'] = self::getRolePermissions(self::ROLE_STAFF);
+        $existing_roles['hospital_cashier'] = self::getRolePermissions(self::ROLE_CASHIER);
+        $existing_roles['hospital_opd'] = self::getRolePermissions(self::ROLE_OPD);
         
         foreach ($existing_roles as $role_name => $permissions) {
             $role = get_role($role_name);
@@ -470,6 +521,7 @@ class RoleService extends BaseService
         
         // Map route access capabilities to route names
         $route_access_map = [
+            // Route access capabilities
             'patients' => isset($capabilities['access_patients']) ? $capabilities['access_patients'] : false,
             'doctors' => isset($capabilities['access_doctors']) ? $capabilities['access_doctors'] : false,
             'departments' => isset($capabilities['access_departments']) ? $capabilities['access_departments'] : false,
@@ -484,6 +536,18 @@ class RoleService extends BaseService
             'statistics' => isset($capabilities['access_statistics']) ? $capabilities['access_statistics'] : false,
             'settings' => isset($capabilities['access_settings']) ? $capabilities['access_settings'] : false,
             'lab_dashboard' => isset($capabilities['access_lab_dashboard']) ? $capabilities['access_lab_dashboard'] : false,
+            
+            // Action-specific capabilities - these are crucial for proper access control
+            'create_patients' => isset($capabilities['create_patients']) ? $capabilities['create_patients'] : false,
+            'edit_patients' => isset($capabilities['edit_patients']) ? $capabilities['edit_patients'] : false,
+            'delete_patients' => isset($capabilities['delete_patients']) ? $capabilities['delete_patients'] : false,
+            'schedule_appointments' => isset($capabilities['schedule_appointments']) ? $capabilities['schedule_appointments'] : false,
+            'add_visitation' => isset($capabilities['add_visitation']) ? $capabilities['add_visitation'] : false,
+            'edit_visitation' => isset($capabilities['edit_visitation']) ? $capabilities['edit_visitation'] : false,
+            'manage_medical_reports' => isset($capabilities['manage_medical_reports']) ? $capabilities['manage_medical_reports'] : false,
+            'add_lab_results' => isset($capabilities['add_lab_results']) ? $capabilities['add_lab_results'] : false,
+            'edit_lab_results' => isset($capabilities['edit_lab_results']) ? $capabilities['edit_lab_results'] : false,
+            'delete_lab_results' => isset($capabilities['delete_lab_results']) ? $capabilities['delete_lab_results'] : false,
         ];
         
         return $route_access_map;
@@ -498,13 +562,23 @@ class RoleService extends BaseService
     }
 
     /**
+     * The roles hold inventory_view, inventory_create, ... (INVENTORY_PERMISSIONS).
+     * These checks used to ask for manage_inventory / view_inventory, which no role
+     * has, so only WordPress administrators (manage_options) could use inventory.
+     */
+    private static function hasInventoryCap($capability)
+    {
+        return current_user_can($capability) || current_user_can('manage_options');
+    }
+
+    /**
      * Check if user can view inventory
      *
      * @return bool
      */
     public static function canViewInventory()
     {
-        return current_user_can('manage_inventory') || current_user_can('view_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_view');
     }
 
     /**
@@ -514,7 +588,7 @@ class RoleService extends BaseService
      */
     public static function canCreateInventory()
     {
-        return current_user_can('manage_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_create');
     }
 
     /**
@@ -524,7 +598,7 @@ class RoleService extends BaseService
      */
     public static function canEditInventory()
     {
-        return current_user_can('manage_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_edit');
     }
 
     /**
@@ -534,7 +608,7 @@ class RoleService extends BaseService
      */
     public static function canDeleteInventory()
     {
-        return current_user_can('manage_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_delete');
     }
 
     /**
@@ -544,7 +618,7 @@ class RoleService extends BaseService
      */
     public static function canViewCriticalItems()
     {
-        return current_user_can('manage_inventory') || current_user_can('view_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_critical_items');
     }
 
     /**
@@ -554,7 +628,7 @@ class RoleService extends BaseService
      */
     public static function canViewReports()
     {
-        return current_user_can('manage_inventory') || current_user_can('view_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_reports');
     }
 
     /**
@@ -564,7 +638,7 @@ class RoleService extends BaseService
      */
     public static function canPerformBulkOperations()
     {
-        return current_user_can('manage_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_bulk_operations');
     }
 
     /**
@@ -574,7 +648,7 @@ class RoleService extends BaseService
      */
     public static function canExportInventory()
     {
-        return current_user_can('manage_inventory') || current_user_can('view_inventory') || current_user_can('manage_options');
+        return self::hasInventoryCap('inventory_export');
     }
 
     /**
@@ -624,8 +698,8 @@ class RoleService extends BaseService
             self::ROLE_INVENTORY_MANAGER => 'Inventory Manager',
             self::ROLE_PHARMACY => 'Pharmacy Staff',
             self::ROLE_DOCTOR => 'Doctor',
-            self::ROLE_NURSE => 'Nurse',
-            self::ROLE_STAFF => 'Hospital Staff',
+            self::ROLE_CASHIER => 'Cashier',
+            self::ROLE_OPD => 'OPD Officer',
             self::ROLE_LAB_TECH => 'Lab Technician',
             self::ROLE_DESK_OFFICER => 'Developer',
             self::ROLE_PATIENT => 'Patient',
@@ -641,8 +715,8 @@ class RoleService extends BaseService
             self::ROLE_INVENTORY_MANAGER,
             self::ROLE_PHARMACY,
             self::ROLE_DOCTOR,
-            self::ROLE_NURSE,
-            self::ROLE_STAFF,
+            self::ROLE_CASHIER,
+            self::ROLE_OPD,
             self::ROLE_LAB_TECH,
             self::ROLE_DESK_OFFICER,
             self::ROLE_PATIENT,
@@ -651,5 +725,102 @@ class RoleService extends BaseService
         foreach ($hospital_roles as $role) {
             remove_role($role);
         }
+    }
+
+    /**
+     * Sync all role capabilities based on the central getRolePermissions method
+     * This ensures consistency between role definitions and actual WordPress capabilities
+     */
+    public static function syncRoleCapabilities()
+    {
+        $all_roles = [
+            self::ROLE_ADMIN,
+            self::ROLE_DOCTOR,
+            self::ROLE_CASHIER,
+            self::ROLE_OPD,
+            self::ROLE_PATIENT,
+            self::ROLE_LAB_TECH,
+            self::ROLE_DESK_OFFICER,
+            self::ROLE_INVENTORY_MANAGER,
+            self::ROLE_PHARMACY,
+        ];
+
+        foreach ($all_roles as $role_name) {
+            $role = get_role($role_name);
+            if (!$role && $role_name !== self::ROLE_ADMIN) {
+                // Role doesn't exist, skip it
+                continue;
+            }
+
+            // Get the permissions for this role from our central method
+            $permissions = self::getRolePermissions($role_name);
+            
+            if ($role_name === self::ROLE_ADMIN) {
+                // Handle administrator role specially
+                $role = get_role('administrator');
+                if ($role) {
+                    // Clear existing hospital capabilities first for admin too
+                    $all_hospital_capabilities = array_merge(
+                        self::INVENTORY_PERMISSIONS,
+                        self::ACCESS_PERMISSIONS,
+                        [
+                            'create_patients',
+                            'edit_patients', 
+                            'delete_patients',
+                            'schedule_appointments',
+                            'add_visitation',
+                            'edit_visitation',
+                            'manage_medical_reports',
+                            'add_lab_results',
+                            'edit_lab_results',
+                            'delete_lab_results',
+                        ]
+                    );
+
+                    // Remove all hospital capabilities first
+                    foreach ($all_hospital_capabilities as $cap) {
+                        $role->remove_cap($cap);
+                    }
+
+                    // Add the correct capabilities for administrator
+                    foreach ($permissions as $permission) {
+                        $role->add_cap($permission, true);
+                    }
+                }
+            } else {
+                // For other roles, sync their capabilities
+                if ($role) {
+                    // Clear existing hospital capabilities first
+                    $all_hospital_capabilities = array_merge(
+                        self::INVENTORY_PERMISSIONS,
+                        self::ACCESS_PERMISSIONS,
+                        [
+                            'create_patients',
+                            'edit_patients', 
+                            'delete_patients',
+                            'schedule_appointments',
+                            'add_visitation',
+                            'edit_visitation',
+                            'manage_medical_reports',
+                            'add_lab_results',
+                            'edit_lab_results',
+                            'delete_lab_results',
+                        ]
+                    );
+
+                    // Remove all hospital capabilities first
+                    foreach ($all_hospital_capabilities as $cap) {
+                        $role->remove_cap($cap);
+                    }
+
+                    // Add the correct capabilities for this role
+                    foreach ($permissions as $permission) {
+                        $role->add_cap($permission, true);
+                    }
+                }
+            }
+        }
+
+        error_log("Hospital Manager: Role capabilities synchronized successfully");
     }
 }

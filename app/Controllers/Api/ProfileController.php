@@ -8,6 +8,8 @@ use WP_REST_Server;
 use HospitalManager\Models\Patient;
 use HospitalManager\Models\Doctor;
 use HospitalManager\Models\HMO;
+use HospitalManager\Services\DoctorPresence;
+use HospitalManager\Services\DoctorService;
 
 class ProfileController extends BaseController 
 {
@@ -37,6 +39,63 @@ class ProfileController extends BaseController
                 }
             ]
         ]);
+
+        // Doctors: their weekly working hours (what the OPD and patients can book)
+        register_rest_route($this->namespace, '/profile/availability', [
+            [
+                'methods' => WP_REST_Server::EDITABLE,
+                'callback' => [$this, 'update_my_availability'],
+                'permission_callback' => [$this, 'check_doctor'],
+            ]
+        ]);
+
+        // Doctors: available / away, shown to the OPD, the lab and other staff
+        register_rest_route($this->namespace, '/profile/presence', [
+            [
+                'methods' => WP_REST_Server::EDITABLE,
+                'callback' => [$this, 'update_my_presence'],
+                'permission_callback' => [$this, 'check_doctor'],
+            ]
+        ]);
+    }
+
+    /** Signed-in doctor with a doctor record. */
+    public function check_doctor()
+    {
+        $user = wp_get_current_user();
+        if (!$user || !$user->exists()) {
+            return new WP_Error('rest_forbidden', 'You must be logged in.', ['status' => 401]);
+        }
+        if (!in_array('doctor', (array) $user->roles, true) || !Doctor::findByUserId($user->ID)) {
+            return new WP_Error('rest_forbidden', 'Only doctors have working hours and availability.', ['status' => 403]);
+        }
+        return true;
+    }
+
+    public function update_my_availability($request)
+    {
+        $doctor = Doctor::findByUserId(get_current_user_id());
+        try {
+            $schedule = DoctorService::normalizeAvailability($request->get_param('appointment_availability'));
+        } catch (\InvalidArgumentException $e) {
+            return new WP_Error('invalid_availability', $e->getMessage(), ['status' => 400]);
+        }
+        $doctor->appointment_availability = wp_json_encode($schedule);
+        $doctor->save();
+        return new WP_REST_Response([
+            'success' => true,
+            'message' => 'Working hours saved',
+            'data' => ['appointment_availability' => $schedule],
+        ]);
+    }
+
+    public function update_my_presence($request)
+    {
+        $presence = DoctorPresence::set(get_current_user_id(), (string) $request->get_param('status'), (string) $request->get_param('note'));
+        if (is_wp_error($presence)) {
+            return $presence;
+        }
+        return new WP_REST_Response(['success' => true, 'data' => $presence]);
     }
 
     /**
@@ -60,7 +119,8 @@ class ProfileController extends BaseController
 
             // Check if user is a patient
             if (in_array('patient', $user->roles)) {
-                $patients = Patient::query()->where('user_id', $user_id)->get();
+                $patient_record = Patient::findByUserId($user_id);
+                $patients = $patient_record ? [$patient_record] : [];
                 
                 if (!empty($patients)) {
                     $patient = $patients[0];
@@ -100,7 +160,8 @@ class ProfileController extends BaseController
             
             // Check if user is a doctor
             if (in_array('doctor', $user->roles)) {
-                $doctors = Doctor::where('user_id', $user_id);
+                $doctor_record = Doctor::findByUserId($user_id);
+                $doctors = $doctor_record ? [$doctor_record] : [];
                 
                 if (!empty($doctors)) {
                     $doctor = $doctors[0];
@@ -117,6 +178,7 @@ class ProfileController extends BaseController
                         'years_experience' => $doctor->years_experience ?? '',
                         'license_number' => $doctor->license_number ?? '',
                         'appointment_availability' => $doctor->appointment_availability ?? '',
+                        'presence' => DoctorPresence::get($user->ID),
                         'email' => $user->user_email,
                         'user_registered' => $user->user_registered,
                         'role' => 'doctor'
@@ -177,7 +239,8 @@ class ProfileController extends BaseController
 
             // Check if user is a patient
             if (in_array('patient', $user->roles)) {
-                $patients = Patient::query()->where('user_id', $user_id)->get();
+                $patient_record = Patient::findByUserId($user_id);
+                $patients = $patient_record ? [$patient_record] : [];
                 
                 if (!empty($patients)) {
                     $patient = $patients[0];
@@ -241,7 +304,8 @@ class ProfileController extends BaseController
             
             // Check if user is a doctor
             if (in_array('doctor', $user->roles)) {
-                $doctors = Doctor::where('user_id', $user_id);
+                $doctor_record = Doctor::findByUserId($user_id);
+                $doctors = $doctor_record ? [$doctor_record] : [];
                 
                 if (!empty($doctors)) {
                     $doctor = $doctors[0];

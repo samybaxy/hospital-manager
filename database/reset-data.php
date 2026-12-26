@@ -1,4 +1,9 @@
 <?php
+// Command-line only: this script changes or wipes data and must never run from a web request.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
 /**
  * Hospital Manager Data Reset Tool
  * 
@@ -88,8 +93,8 @@ $roles = [
     'hospital_admin', 
     'inventory_manager', 
     'pharmacy_staff', 
-    'hospital_nurse', 
-    'hospital_staff'
+    'hospital_cashier', 
+    'hospital_opd'
 ];
 $deleted_users = 0;
 

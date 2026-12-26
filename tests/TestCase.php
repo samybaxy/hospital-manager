@@ -113,9 +113,9 @@ class TestCase extends \WP_UnitTestCase
         }
         
         // Nurse role
-        if (!get_role('hospital_nurse')) {
+        if (!get_role('hospital_cashier')) {
             add_role(
-                'hospital_nurse',
+                'hospital_cashier',
                 'Nurse',
                 [
                     'read' => true,
@@ -127,9 +127,9 @@ class TestCase extends \WP_UnitTestCase
         }
         
         // Hospital Staff role
-        if (!get_role('hospital_staff')) {
+        if (!get_role('hospital_opd')) {
             add_role(
-                'hospital_staff',
+                'hospital_opd',
                 'Hospital Staff',
                 [
                     'read' => true,
@@ -179,8 +179,8 @@ class TestCase extends \WP_UnitTestCase
         remove_role('patient');
         remove_role('developer');
         remove_role('lab_tech');
-        remove_role('hospital_nurse');
-        remove_role('hospital_staff');
+        remove_role('hospital_cashier');
+        remove_role('hospital_opd');
         remove_role('pharmacy_staff');
         remove_role('inventory_manager');
         parent::tearDown();
@@ -294,7 +294,7 @@ class TestCase extends \WP_UnitTestCase
             'first_name' => 'Test',
             'last_name' => 'Doctor',
             'phone' => '08012345679',
-            'photo' => null,
+            'specialty' => 'General Practice',
             'created_at' => current_time('mysql'),
             'updated_at' => current_time('mysql')
         ];
@@ -344,7 +344,7 @@ class TestCase extends \WP_UnitTestCase
         
         try {
             // Log the data being used for appointment creation
-            error_log('Creating test appointment with data: ' . print_r($data, true));
+            // (no data dump: the PHP error log may be shared with the site)
             
             // Create the appointment
             $appointment = \HospitalManager\Models\Appointment::create($data);
@@ -487,7 +487,7 @@ class TestCase extends \WP_UnitTestCase
                 $table,
                 $data,
                 array_map(function($field) {
-                    return is_numeric($field) ? '%d' : '%s';
+                    return \HospitalManager\Models\BaseModel::sqlFormat($field);
                 }, $data)
             );
             
@@ -521,8 +521,9 @@ class TestCase extends \WP_UnitTestCase
             'doctor_id' => isset($overrides['doctor_id']) ? $overrides['doctor_id'] : 0,
             'lab_tech_id' => isset($overrides['lab_tech_id']) ? $overrides['lab_tech_id'] : 0,
             'test_type' => 'Blood Test',
-            'status' => 'pending',
-            'notes' => 'Test lab investigation',
+            // hm_lab_investigations.status is an ENUM: requested|sample_collected|in_progress|completed|verified|cancelled
+            'status' => 'requested',
+            'request_notes' => 'Test lab investigation',
             'created_at' => current_time('mysql'),
             'updated_at' => current_time('mysql')
         ];
@@ -538,7 +539,7 @@ class TestCase extends \WP_UnitTestCase
                 $table,
                 $data,
                 array_map(function($field) {
-                    return is_numeric($field) ? '%d' : '%s';
+                    return \HospitalManager\Models\BaseModel::sqlFormat($field);
                 }, $data)
             );
             
@@ -615,7 +616,7 @@ class TestCase extends \WP_UnitTestCase
                 $table,
                 $data,
                 array_map(function($field) {
-                    return is_numeric($field) ? '%d' : '%s';
+                    return \HospitalManager\Models\BaseModel::sqlFormat($field);
                 }, $data)
             );
             

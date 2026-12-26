@@ -55,7 +55,16 @@ export const useUserAccess = () => {
     getAccessibleRoutes: () => userAccessService.getAccessibleRoutes(),
     checkMultipleAccess: (routes) => userAccessService.checkMultipleAccess(routes),
     getAccessData: () => userAccessService.getAccessData(),
-    refreshAccess: () => userAccessService.fetchAccessData()
+    refreshAccess: () => userAccessService.fetchAccessData(),
+    // Add capability-specific methods
+    canCreatePatients: () => userAccessService.canCreatePatients(),
+    canEditVisit: (visit) => userAccessService.canEditVisit(visit),
+    canRequestLabsForVisit: (visit) => userAccessService.canRequestLabsForVisit(visit),
+    canChangeLabRequest: (lab) => userAccessService.canChangeLabRequest(lab),
+    getDoctorId: () => userAccessService.getDoctorId(),
+    getLockedVisitDoctorId: () => userAccessService.getLockedVisitDoctorId(),
+    canEditPatients: () => userAccessService.canEditPatients(),
+    canScheduleAppointments: () => userAccessService.canScheduleAppointments()
   };
 };
 

@@ -30,7 +30,7 @@ class PatientController extends BaseController
                 'methods' => WP_REST_Server::CREATABLE,
                 'callback' => [$this, 'create_patient'],
                 'permission_callback' => function($request) {
-                    return $this->check_permission($request, 'manage_patient_records');
+                    return $this->check_permission($request, 'create_patients');
                 },
             ]
         ]);
@@ -48,14 +48,14 @@ class PatientController extends BaseController
                 'methods' => WP_REST_Server::EDITABLE,
                 'callback' => [$this, 'update_patient'],
                 'permission_callback' => function($request) {
-                    return $this->check_permission($request, 'manage_patient_records');
+                    return $this->check_permission($request, 'edit_patients');
                 },
             ],
             [
                 'methods' => WP_REST_Server::DELETABLE,
                 'callback' => [$this, 'delete_patient'],
                 'permission_callback' => function($request) {
-                    return $this->check_permission($request, 'manage_patient_records');
+                    return $this->check_permission($request, 'delete_patients');
                 },
             ]
         ]);
@@ -215,8 +215,13 @@ class PatientController extends BaseController
     {
         try {
             $patient = PatientService::createPatient($request->get_params());
+            $data = $patient->toArray();
+            // The cash desk goes straight to the registration bill, if a fee was charged
+            if (\HospitalManager\Services\AccessPolicy::canBill(wp_get_current_user())) {
+                $data['open_bill_id'] = \HospitalManager\Services\BillingService::todaysOpenBillId($data['ID'] ?? 0);
+            }
             return $this->success_response(
-                $patient->toArray(),
+                $data,
                 'Patient created successfully', 
                 201
             );

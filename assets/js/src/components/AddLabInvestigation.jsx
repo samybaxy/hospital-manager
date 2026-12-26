@@ -1,108 +1,43 @@
 import React, { useState } from 'react';
 import Modal from './Modal';
-import LabInvestigationForm from './LabInvestigationForm';
+import LabRequestForm from './LabRequestForm';
 import laboratoryService from '../services/laboratoryService';
 
-const AddLabInvestigation = ({ 
-  isOpen, 
-  onClose, 
-  onSuccess, 
-  patientId = null, 
-  visitationId = null,
-  doctorId = null,
-  labTechId = null
-}) => {
+/**
+ * A doctor asks the lab for tests for one visit. All chosen tests go in one request,
+ * so the lab gets one notification for them.
+ */
+const AddLabInvestigation = ({ isOpen, onClose, onSuccess, visitationId = null }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const handleSubmit = async (formData) => {
+  const handleSubmit = async (payload) => {
     setLoading(true);
     setError(null);
-
     try {
-      // If multiple tests are selected, create one investigation per test
-      const selectedTests = formData.selected_tests || [];
-      
-      if (selectedTests.length === 0) {
-        setError('At least one test must be selected');
-        setLoading(false);
-        return;
-      }
-
-      const createdInvestigations = [];
-      
-      // Create investigations for each selected test
-      for (const test of selectedTests) {
-        const investigationData = {
-          ...formData,
-          test_type: test.name, // Use test name as test_type
-          sample_type: test.sample_type || formData.sample_type,
-          // Remove selected_tests from the payload
-          selected_tests: undefined
-        };
-        
-        console.log('Creating investigation for test:', test.name, investigationData);
-        
-        const response = await laboratoryService.createInvestigation(investigationData);
-        
-        if (response.success) {
-          createdInvestigations.push(response.data);
-        } else {
-          throw new Error(response.message || `Failed to create investigation for ${test.name}`);
-        }
-      }
-      
-      // Success - notify parent with all created investigations
-      onSuccess?.(createdInvestigations);
+      const response = await laboratoryService.createInvestigation(payload);
+      onSuccess?.(response.investigations || [response.data], response.message);
       onClose();
-      
     } catch (err) {
-      console.error('Error creating investigation:', err);
-      setError(err.response?.data?.message || err.message || 'Failed to create investigation');
+      setError(err.response?.data?.message || err.message || 'Could not send the request to the lab');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCancel = () => {
+  const close = () => {
     setError(null);
     onClose();
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Add New Lab Investigation"
-      size="xl"
-    >
-      <div className="space-y-4">
-        {error && (
-          <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4">
-            <div className="flex">
-              <div className="flex-shrink-0">
-                <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                </svg>
-              </div>
-              <div className="ml-3">
-                <h3 className="text-sm font-medium">Error</h3>
-                <p className="mt-1 text-sm">{error}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <LabInvestigationForm
-          patientId={patientId}
-          visitationId={visitationId}
-          doctorId={doctorId}
-          labTechId={labTechId}
-          onSubmit={handleSubmit}
-          onCancel={handleCancel}
-          loading={loading}
-        />
-      </div>
+    <Modal isOpen={isOpen} onClose={close} title="Request lab tests" size="xl">
+      {error && <div className="mb-4 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800" role="alert">{error}</div>}
+      {!visitationId ? (
+        <p className="text-sm text-gray-600">Lab tests are requested from a visit. Open the patient's visit and choose "Request lab tests".</p>
+      ) : (
+        <LabRequestForm visitationId={visitationId} onSubmit={handleSubmit} onCancel={close} loading={loading} />
+      )}
     </Modal>
   );
 };
