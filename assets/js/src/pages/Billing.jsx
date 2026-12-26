@@ -118,8 +118,8 @@ const Billing = () => {
                         {p.received_by_name ? ` · by ${p.received_by_name}` : ''}
                         {p.proof_count > 0 && ` · 📎 ${p.proof_count}`}
                       </span>
-                      {p.method !== 'cash' && !p.reference && !p.proof_count && p.status === 'valid' && (
-                        <span className="block text-xs font-medium text-amber-700">No receipt number or proof</span>
+                      {p.method !== 'hmo' && !p.reference && (p.method === 'cash' || !p.proof_count) && p.status === 'valid' && (
+                        <span className="block text-xs font-medium text-amber-700">{p.method === 'cash' ? 'No hospital receipt number' : 'No receipt number or proof'}</span>
                       )}
                     </span>
                     <span className={`shrink-0 font-bold ${p.status === 'void' ? 'line-through text-gray-400' : 'text-gray-900'}`}>{money(p.amount)}</span>

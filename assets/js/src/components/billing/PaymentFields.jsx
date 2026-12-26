@@ -3,6 +3,12 @@ import { api } from '../../services/apiService';
 import { METHODS, inputClass, EMAIL_NOTE } from './billingUtils';
 import { ProofPicker } from './PaymentProofs';
 
+const REFERENCE_FIELD = {
+  cash: { label: 'Hospital receipt number', placeholder: 'Number on the receipt given to the patient' },
+  pos: { label: 'Receipt number on the POS slip', placeholder: 'e.g. RRN or STAN' },
+  transfer: { label: 'Transaction number on the transfer receipt', placeholder: 'e.g. session ID / reference' },
+};
+
 /** How the patient paid: method, the slip/transfer number, and a photo of it. */
 export const PaymentFields = ({ method, setMethod, reference, setReference, proofs, setProofs, busy }) => (
   <>
@@ -17,22 +23,24 @@ export const PaymentFields = ({ method, setMethod, reference, setReference, proo
         ))}
       </div>
     </fieldset>
-    {method !== 'cash' && (
+    {method === 'hmo' ? (
+      <p className="text-sm text-gray-500">Covered by the patient&apos;s HMO: nothing more is needed.</p>
+    ) : (
       <label className="block text-sm">
         <span className="block text-gray-600 mb-1">
-          {method === 'hmo' ? 'HMO authorisation code' : method === 'pos' ? 'Receipt number on the POS slip' : 'Transaction number on the transfer receipt'}
+          {REFERENCE_FIELD[method].label}{method === 'cash' && <span className="text-red-600"> *</span>}
         </span>
         <input value={reference} onChange={(e) => setReference(e.target.value)} className={inputClass} maxLength={100}
-          placeholder={method === 'pos' ? 'e.g. RRN or STAN' : method === 'transfer' ? 'e.g. session ID / reference' : 'Authorisation code'} />
+          placeholder={REFERENCE_FIELD[method].placeholder} required={method === 'cash'} />
         <span className="block pt-1 text-xs text-gray-500">Checked against earlier payments: the same number can&apos;t be used twice.</span>
       </label>
     )}
     <div className="text-sm">
       <span className="block text-gray-600 mb-1">
-        Proof of payment {method === 'cash' ? '(optional)' : '— photo of the slip or receipt'}
+        {method === 'pos' || method === 'transfer' ? 'Photo of the slip or receipt' : 'Photo or document (optional)'}
       </span>
       <ProofPicker files={proofs} onChange={setProofs} disabled={busy} />
-      {method !== 'cash' && <span className="block pt-1 text-xs text-gray-500">Give the number, a photo, or both.</span>}
+      {(method === 'pos' || method === 'transfer') && <span className="block pt-1 text-xs text-gray-500">Give the number, a photo, or both.</span>}
     </div>
   </>
 );
@@ -42,10 +50,9 @@ export const paymentProblem = ({ amount, method, reference, proofs }, balance) =
   const value = Number(amount);
   if (!value || value <= 0) return 'Enter the amount received.';
   if (balance != null && value > balance + 0.001) return 'That is more than the balance.';
-  if (method !== 'cash' && !reference.trim() && proofs.length === 0) {
-    return method === 'hmo'
-      ? 'Enter the HMO authorisation code, or attach a photo of the authorisation.'
-      : `Enter the receipt or transaction number from the ${method === 'pos' ? 'POS slip' : 'transfer receipt'}, or attach a photo of it.`;
+  if (method === 'cash' && !reference.trim()) return 'Enter the number on the hospital receipt given to the patient.';
+  if ((method === 'pos' || method === 'transfer') && !reference.trim() && proofs.length === 0) {
+    return `Enter the receipt or transaction number from the ${method === 'pos' ? 'POS slip' : 'transfer receipt'}, or attach a photo of it.`;
   }
   return null;
 };
@@ -55,7 +62,7 @@ export const submitPayment = async (billId, { amount, method, reference, proofs 
   const form = new FormData();
   form.append('amount', String(Number(amount)));
   form.append('method', method);
-  form.append('reference', reference.trim());
+  form.append('reference', method === 'hmo' ? '' : reference.trim());
   proofs.forEach((f) => form.append('proofs[]', f, f.name));
   const { data } = await api.upload(`/billing/bills/${billId}/payments`, form);
   const proofNote = data.proof_errors && data.proof_errors.length ? ` Some proof files were not saved: ${data.proof_errors.join(' ')}` : '';

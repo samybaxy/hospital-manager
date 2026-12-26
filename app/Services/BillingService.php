@@ -22,6 +22,14 @@ class BillingService
     const FEES_OPTION = 'hospital_manager_fees';
     const FEES = ['consultation_fee' => 0, 'registration_fee' => 0];
 
+    /** What the payment's reference number is, by method. */
+    const REFERENCE_LABELS = [
+        'cash' => 'hospital receipt number',
+        'pos' => 'POS slip number',
+        'transfer' => 'transfer transaction number',
+        'hmo' => 'HMO reference',
+    ];
+
     const METHODS = ['cash' => 'Cash', 'pos' => 'POS / card', 'transfer' => 'Bank transfer', 'hmo' => 'HMO cover'];
     const ITEM_TYPES = ['consultation', 'lab', 'registration', 'other'];
     const OUTSTANDING = ['unpaid', 'part_paid'];
@@ -317,17 +325,19 @@ class BillingService
             return 'The amount is more than the balance of ' . self::money($balance) . '.';
         }
         $reference = self::normaliseReference($reference);
-        if ($method !== 'cash' && $reference === '' && !$has_proof) {
-            return $method === 'hmo'
-                ? 'Enter the HMO authorisation code, or attach a photo of the authorisation.'
-                : 'Enter the receipt or transaction number from the ' . ($method === 'pos' ? 'POS slip' : 'transfer receipt') . ', or attach a photo of it.';
+        // Cash: the number on the hospital's own receipt. POS and transfer: the slip's
+        // number or a photo of it. HMO cover is simply recorded.
+        if ($method === 'cash' && $reference === '') {
+            return 'Enter the number on the hospital receipt given to the patient.';
+        }
+        if (in_array($method, ['pos', 'transfer'], true) && $reference === '' && !$has_proof) {
+            return 'Enter the receipt or transaction number from the ' . ($method === 'pos' ? 'POS slip' : 'transfer receipt') . ', or attach a photo of it.';
         }
         if ($reference !== '' && ($used = self::referenceUsed($method, $reference))) {
             return sprintf(
-                'That %s number (%s) was already recorded on receipt %s for %s on %s. Check the slip: each %s can only be used once.',
-                strtolower(self::METHODS[$method]), $reference, $used->receipt_number,
-                trim($used->first_name . ' ' . $used->last_name), mysql2date('j M Y', $used->received_at),
-                $method === 'hmo' ? 'authorisation' : 'receipt'
+                'That %s (%s) was already recorded on %s for %s on %s. Check it: each number can only be used once.',
+                self::REFERENCE_LABELS[$method], $reference, $used->receipt_number,
+                trim($used->first_name . ' ' . $used->last_name), mysql2date('j M Y', $used->received_at)
             );
         }
 

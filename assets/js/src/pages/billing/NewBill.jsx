@@ -180,7 +180,7 @@ const NewBill = () => {
       <div className="flex justify-end gap-2">
         <Link to="/billing"><Button variant="outline">Cancel</Button></Link>
         <Button variant={payNow ? 'success' : 'primary'} onClick={create} disabled={!patient || items.length === 0 || busy}>
-          {busy ? 'Saving…' : payNow ? `Create bill & receive ${money(Number(payAmount) || 0)}` : `Create bill${items.length ? ` · ${money(total)}` : ''}`}
+          {busy ? 'Saving…' : items.length === 0 ? 'Add a charge first' : payNow ? `Create bill & receive ${money(Number(payAmount) || 0)}` : `Create bill · ${money(total)}`}
         </Button>
       </div>
     </div>

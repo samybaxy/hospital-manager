@@ -212,7 +212,7 @@ class BillingTest extends TestCase
         $this->assertSame(400, $bad->get_status());
 
         // More than the balance is refused
-        $over = $this->as($this->cashier, 'POST', "/billing/bills/{$bill['id']}/payments", ['amount' => 6000, 'method' => 'cash']);
+        $over = $this->as($this->cashier, 'POST', "/billing/bills/{$bill['id']}/payments", ['amount' => 6000, 'method' => 'cash', 'reference' => 'HR-0001']);
         $this->assertSame(400, $over->get_status());
 
         reset_phpmailer_instance();
@@ -229,7 +229,7 @@ class BillingTest extends TestCase
         $body = quoted_printable_decode($mail[0]['body']);
         $this->assertStringContainsString('A balance of', $body);
 
-        $full = $this->as($this->cashier, 'POST', "/billing/bills/{$bill['id']}/payments", ['amount' => 3000, 'method' => 'cash']);
+        $full = $this->as($this->cashier, 'POST', "/billing/bills/{$bill['id']}/payments", ['amount' => 3000, 'method' => 'cash', 'reference' => 'HR-0002']);
         $this->assertSame('paid', $full->get_data()['bill']['status']);
 
         // A paid charge can't be removed while the payment stands
@@ -277,7 +277,7 @@ class BillingTest extends TestCase
         $this->assertSame('Lab tests to pay', $this->inbox($this->cashier)[0]['title']);
 
         wp_set_current_user($this->cashier);
-        BillingService::recordPayment($bill['id'], 2500, 'cash');
+        BillingService::recordPayment($bill['id'], 2500, 'cash', 'HR-0003');
         $lab_notes = array_values(array_filter($this->inbox($this->lab_tech), function ($n) { return $n['type'] === 'lab_paid'; }));
         $this->assertCount(1, $lab_notes);
         $this->assertStringContainsString('has paid for ' . $test->name, $lab_notes[0]['message']);

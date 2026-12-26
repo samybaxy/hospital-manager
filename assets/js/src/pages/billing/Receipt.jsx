@@ -88,7 +88,7 @@ const Receipt = () => {
           <tfoot className="border-t">
             <tr><td className="pt-2 text-gray-500">Bill total</td><td className="pt-2 text-right">{money(bill.total)}</td></tr>
             <tr className="text-base font-bold"><td className="py-1">Amount paid</td><td className="py-1 text-right">{money(p.amount)}</td></tr>
-            <tr><td className="text-gray-500">Paid by</td><td className="text-right">{p.method_label}{p.reference ? ` (${p.reference})` : ''}</td></tr>
+            <tr><td className="text-gray-500">Paid by</td><td className="text-right">{p.method_label}{p.reference ? ` (${p.method === 'cash' ? 'hospital receipt ' : ''}${p.reference})` : ''}</td></tr>
             <tr><td className="text-gray-500">Balance on bill</td><td className="text-right font-semibold">{bill.balance > 0 ? money(bill.balance) : 'Fully paid'}</td></tr>
           </tfoot>
         </table>

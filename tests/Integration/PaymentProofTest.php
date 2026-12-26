@@ -87,8 +87,17 @@ class PaymentProofTest extends TestCase
         $this->assertSame(400, $none->get_status());
         $this->assertStringContainsString('POS slip', $none->get_data()['message']);
 
-        // Cash needs neither
-        $this->assertSame(201, $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 1000, 'method' => 'cash'])->get_status());
+        // Cash needs the hospital receipt number; a photo doesn't replace it
+        $cash = $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 500, 'method' => 'cash']);
+        $this->assertSame(400, $cash->get_status());
+        $this->assertStringContainsString('hospital receipt', $cash->get_data()['message']);
+        $this->assertSame(201, $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 500, 'method' => 'cash', 'reference' => 'HR 1001'])->get_status());
+        $again = $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 500, 'method' => 'cash', 'reference' => 'hr 1001']);
+        $this->assertSame(400, $again->get_status());
+        $this->assertStringContainsString('hospital receipt number (HR 1001)', $again->get_data()['message']);
+
+        // HMO cover is simply recorded
+        $this->assertSame(201, $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 1000, 'method' => 'hmo'])->get_status());
 
         // A photo alone is enough
         $photo = $this->request($this->cashier, 'POST', "/billing/bills/{$bill}/payments", ['amount' => 2000, 'method' => 'transfer'], ['proofs' => [

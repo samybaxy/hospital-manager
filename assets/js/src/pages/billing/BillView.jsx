@@ -264,8 +264,8 @@ const BillView = () => {
                         {p.receipt_number} · {dateTime(p.received_at)}{p.received_by_name ? ` · by ${p.received_by_name}` : ''}
                       </span>
                       {p.status === 'void' && <span className="block text-xs text-red-700">Voided: {p.void_reason}</span>}
-                      {p.method !== 'cash' && !p.reference && !(p.proofs || []).length && p.status === 'valid' && (
-                        <span className="block text-xs font-medium text-amber-700">No receipt number or proof</span>
+                      {p.method !== 'hmo' && !p.reference && (p.method === 'cash' || !(p.proofs || []).length) && p.status === 'valid' && (
+                        <span className="block text-xs font-medium text-amber-700">{p.method === 'cash' ? 'No hospital receipt number' : 'No receipt number or proof'}</span>
                       )}
                       <div className="pt-1">
                         <ProofList payment={p} onChange={(list) => setBill((b) => ({
