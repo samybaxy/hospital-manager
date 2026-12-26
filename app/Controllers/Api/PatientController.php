@@ -215,8 +215,13 @@ class PatientController extends BaseController
     {
         try {
             $patient = PatientService::createPatient($request->get_params());
+            $data = $patient->toArray();
+            // The cash desk goes straight to the registration bill, if a fee was charged
+            if (\HospitalManager\Services\AccessPolicy::canBill(wp_get_current_user())) {
+                $data['open_bill_id'] = \HospitalManager\Services\BillingService::todaysOpenBillId($data['ID'] ?? 0);
+            }
             return $this->success_response(
-                $patient->toArray(),
+                $data,
                 'Patient created successfully', 
                 201
             );

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import { api } from '../../services/apiService';
 import { useUserAccess } from '../../hooks/useUserAccess';
-import { money, METHODS, BillStatus, dateTime, errorMessage, inputClass, EMAIL_NOTE } from '../../components/billing/billingUtils';
-import { ProofPicker, ProofList } from '../../components/billing/PaymentProofs';
+import { money, BillStatus, dateTime, errorMessage, inputClass } from '../../components/billing/billingUtils';
+import { ProofList } from '../../components/billing/PaymentProofs';
+import { PaymentFields, paymentProblem, submitPayment } from '../../components/billing/PaymentFields';
 
 /** Add a charge: a lab test from the price list, or anything typed at the desk. */
 export const ChargeEditor = ({ prices, onAdd, busy }) => {
@@ -84,7 +85,9 @@ const BillView = () => {
   const [method, setMethod] = useState('cash');
   const [reference, setReference] = useState('');
   const [proofs, setProofs] = useState([]);
-  const [payError, setPayError] = useState(null);
+  const location = useLocation();
+  // Set when New Bill created the bill but the payment taken with it was refused
+  const [payError, setPayError] = useState(location.state?.payError || null);
 
   const load = useCallback(() => {
     api.get(`/billing/bills/${billId}`)
@@ -129,25 +132,11 @@ const BillView = () => {
   const pay = async (e) => {
     e.preventDefault();
     setPayError(null);
-    const value = Number(amount);
-    if (!value || value <= 0) { setPayError('Enter the amount received.'); return; }
-    if (value > bill.balance) { setPayError(`The amount is more than the balance of ${money(bill.balance)}.`); return; }
-    if (method !== 'cash' && !reference.trim() && proofs.length === 0) {
-      setPayError(method === 'hmo'
-        ? 'Enter the HMO authorisation code, or attach a photo of the authorisation.'
-        : `Enter the receipt or transaction number from the ${method === 'pos' ? 'POS slip' : 'transfer receipt'}, or attach a photo of it.`);
-      return;
-    }
+    const problem = paymentProblem({ amount, method, reference, proofs }, bill.balance);
+    if (problem) { setPayError(problem); return; }
     setBusy(true);
     try {
-      const form = new FormData();
-      form.append('amount', String(value));
-      form.append('method', method);
-      form.append('reference', reference.trim());
-      proofs.forEach((f) => form.append('proofs[]', f, f.name));
-      const { data } = await api.upload(`/billing/bills/${billId}/payments`, form);
-      const proofNote = data.proof_errors && data.proof_errors.length ? ` Some proof files were not saved: ${data.proof_errors.join(' ')}` : '';
-      navigate(`/billing/receipts/${data.payment.id}`, { state: { justPaid: true, emailNote: (EMAIL_NOTE[data.patient_email] || '') + proofNote } });
+      navigate(...(await submitPayment(billId, { amount, method, reference, proofs })));
     } catch (err) {
       setPayError(errorMessage(err, 'The payment could not be saved.'));
       setBusy(false);
@@ -303,34 +292,7 @@ const BillView = () => {
                 <input type="number" min="0.01" step="0.01" max={bill.balance} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputClass} text-lg font-semibold`} required />
                 <span className="block pt-1 text-xs text-gray-500">Balance {money(bill.balance)}. A smaller amount is recorded as part payment.</span>
               </label>
-              <fieldset>
-                <legend className="text-sm text-gray-600 mb-1">Paid by</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  {METHODS.map((m) => (
-                    <label key={m.value} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-md border px-2 text-sm font-medium ${method === m.value ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700'}`}>
-                      <input type="radio" name="method" value={m.value} checked={method === m.value} onChange={() => setMethod(m.value)} className="sr-only" />
-                      {m.label}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              {method !== 'cash' && (
-                <label className="block text-sm">
-                  <span className="block text-gray-600 mb-1">
-                    {method === 'hmo' ? 'HMO authorisation code' : method === 'pos' ? 'Receipt number on the POS slip' : 'Transaction number on the transfer receipt'}
-                  </span>
-                  <input value={reference} onChange={(e) => setReference(e.target.value)} className={inputClass} maxLength={100}
-                    placeholder={method === 'pos' ? 'e.g. RRN or STAN' : method === 'transfer' ? 'e.g. session ID / reference' : 'Authorisation code'} />
-                  <span className="block pt-1 text-xs text-gray-500">Checked against earlier payments: the same number can&apos;t be used twice.</span>
-                </label>
-              )}
-              <div className="text-sm">
-                <span className="block text-gray-600 mb-1">
-                  Proof of payment {method === 'cash' ? '(optional)' : '— photo of the slip or receipt'}
-                </span>
-                <ProofPicker files={proofs} onChange={setProofs} disabled={busy} />
-                {method !== 'cash' && <span className="block pt-1 text-xs text-gray-500">Give the number, a photo, or both.</span>}
-              </div>
+              <PaymentFields {...{ method, setMethod, reference, setReference, proofs, setProofs, busy }} />
               {payError && <p className="text-sm text-red-700">{payError}</p>}
               <Button type="submit" variant="success" className="w-full" disabled={busy}>
                 {busy ? 'Saving…' : `Receive ${money(Number(amount) || 0)}`}

@@ -61,6 +61,7 @@ const CashierDashboard = () => {
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <Link to="/billing/new"><Button variant="secondary" className="w-full bg-white text-emerald-700 hover:bg-gray-100">New Bill</Button></Link>
+            <Link to="/patients/new"><Button variant="secondary" className="w-full bg-white text-emerald-700 hover:bg-gray-100">Register New Patient</Button></Link>
             <Link to="/billing?tab=verify"><Button variant="secondary" className="w-full bg-white/10 text-white border-white/40 hover:bg-white/20">Check a Receipt</Button></Link>
             <Link to="/billing?tab=all"><Button variant="secondary" className="w-full bg-white/10 text-white border-white/40 hover:bg-white/20">Find a Bill</Button></Link>
           </div>
@@ -71,9 +72,9 @@ const CashierDashboard = () => {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat value={data ? data.outstanding_bills : '–'} label="Waiting to pay" hint={data ? money(data.outstanding_amount) + ' due' : ''} to="/billing" tone="text-red-700" />
-        <Stat value={data ? money(data.collected_today) : '–'} label="Collected today" hint="View payments" to="/billing?tab=payments" tone="text-emerald-700" />
+        <Stat value={data ? data.bills_paid_today : '–'} label="Bills settled today" hint="View payments" to="/billing?tab=payments" tone="text-emerald-700" />
         <Stat value={data ? data.receipts_today : '–'} label="Receipts issued today" hint="View payments" to="/billing?tab=payments" />
-        <Stat value={data ? data.bills_paid_today : '–'} label="Bills settled today" hint="View list" to="/billing?tab=payments" />
+        <Stat value={data ? money(data.collected_today) : '–'} label="Total bills collected today" hint="All payment methods" to="/billing?tab=payments" tone="text-emerald-700" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -50,7 +50,7 @@ class AccessPolicy
             'administrator', 'developer', self::DOCTOR_OWN, 'hospital_opd',
             'pharmacy_staff', self::OWN,
         ],
-        'create_patients' => ['administrator', 'developer', 'hospital_opd'], // registration is OPD work, not doctors
+        'create_patients' => ['administrator', 'developer', 'hospital_opd', 'hospital_cashier'], // OPD, or the cash desk when a new patient comes straight to pay; not doctors
         'edit_patients'   => ['administrator', 'developer', 'hospital_opd'], // not doctors: their access to patient data is read-only and limited
         'delete_patients' => ['administrator'],
 

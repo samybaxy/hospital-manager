@@ -21,9 +21,11 @@ const formStyles = {
   helpText: 'mt-1 text-xs text-gray-500',
 };
 
-const PatientForm = ({ patient = {}, isEditing = false, cancelUrl = '/patients' }) => {
+const PatientForm = ({ patient = {}, isEditing = false, cancelUrl: cancelTo }) => {
   const navigate = useNavigate();
   const { hasAccess } = useUserAccess();
+  // Staff without the patient list (the cash desk) go back to their dashboard
+  const cancelUrl = cancelTo || (hasAccess('patients') ? '/patients' : '/');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hmos, setHmos] = useState([]);
@@ -289,8 +291,16 @@ const PatientForm = ({ patient = {}, isEditing = false, cancelUrl = '/patients' 
           const created = (response.data && (response.data.data || response.data)) || {};
           if (created.ID && hasAccess('book_appointments')) {
             navigate(`/appointments/new?patient_id=${created.ID}&registered=1`, { replace: true });
+          } else if (created.ID && hasAccess('billing') && !hasAccess('patients')) {
+            // The cash desk: take the registration fee, or start a bill for them
+            if (created.open_bill_id) {
+              navigate(`/billing/bills/${created.open_bill_id}`, { replace: true });
+            } else {
+              const name = [created.first_name, created.last_name].filter(Boolean).join(' ');
+              navigate('/billing/new', { replace: true, state: { patient: { id: Number(created.ID), name, phone: created.phone, gender: created.gender, age: created.age } } });
+            }
           } else {
-            navigate('/patients', { replace: true });
+            navigate(cancelUrl, { replace: true });
           }
         } else {
           // Something unexpected happened

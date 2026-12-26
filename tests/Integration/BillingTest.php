@@ -113,9 +113,12 @@ class BillingTest extends TestCase
         $this->assertTrue($cashier['billing']);
         $this->assertTrue($cashier['cashier_dashboard']);
         $this->assertFalse($cashier['void_payments']);
-        foreach (['patients', 'visitations', 'lab_dashboard', 'add_visitation', 'create_patients', 'book_appointments', 'opd_dashboard', 'doctors', 'appointments'] as $flag) {
+        foreach (['patients', 'visitations', 'lab_dashboard', 'add_visitation', 'book_appointments', 'opd_dashboard', 'doctors', 'appointments'] as $flag) {
             $this->assertEmpty($cashier[$flag] ?? false, "cashier should not have {$flag}");
         }
+
+        // The cash desk may register a patient who comes straight to pay
+        $this->assertTrue($cashier['create_patients']);
 
         $opd = $this->flags($this->opd);
         $this->assertTrue($opd['opd_dashboard']);
@@ -302,6 +305,22 @@ class BillingTest extends TestCase
         $this->assertCount(1, $queue);
         $this->assertSame((int) $patient->getAttributes()['ID'], $queue[0]['patient_id']);
         $this->assertSame('Registration (patient card)', $queue[0]['items_summary']);
+    }
+
+    public function test_the_cash_desk_registers_a_patient_and_lands_on_the_registration_bill()
+    {
+        BillingService::saveFees(['registration_fee' => 1000]);
+        $this->assertNotSame(403, $this->as($this->cashier, 'GET', '/hmos')->get_status()); // the form's HMO list (404 when none exist)
+        $created = $this->as($this->cashier, 'POST', '/patients', [
+            'first_name' => 'Ada', 'last_name' => 'Obi', 'phone' => '08031112233', 'gender' => 'Female', 'age' => 30,
+        ]);
+        $this->assertSame(201, $created->get_status(), wp_json_encode($created->get_data()));
+        $data = $created->get_data()['data'];
+        $this->assertNotEmpty($data['open_bill_id']);
+        $bill = BillingService::bill($data['open_bill_id']);
+        $this->assertEquals(1000, $bill['total']);
+        // Still no patient list or records for the cashier
+        $this->assertSame(403, $this->as($this->cashier, 'GET', '/patients')->get_status());
     }
 
     public function test_administrators_set_fees_and_lab_prices()

@@ -179,6 +179,18 @@ class BillingService
     // ------------------------------------------------------------------ bills & items
 
     /** Today's open bill for the patient, or a new one. */
+    /** Today's unpaid or part-paid bill for the patient, without creating one. */
+    public static function todaysOpenBillId($patient_id)
+    {
+        global $wpdb;
+        $id = $wpdb->get_var($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->prefix}hm_bills WHERE patient_id = %d AND status IN ('unpaid','part_paid') AND DATE(created_at) = %s
+             ORDER BY ID DESC LIMIT 1",
+            (int) $patient_id, current_time('Y-m-d')
+        ));
+        return $id ? (int) $id : null;
+    }
+
     public static function openBillFor($patient_id, $notes = null)
     {
         global $wpdb;

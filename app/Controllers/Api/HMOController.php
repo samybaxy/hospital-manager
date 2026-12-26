@@ -22,7 +22,9 @@ class HMOController extends BaseController
                 'methods' => WP_REST_Server::READABLE,
                 'callback' => [$this, 'get_hmos'],
                 'permission_callback' => function($request) {
-                    return $this->check_permission($request, 'view_patients');
+                    // The registration form lists HMOs, so whoever registers patients may read them
+                    $allowed = $this->check_permission($request, 'view_patients');
+                    return $allowed === true ? true : $this->check_permission($request, 'create_patients');
                 },
             ]
         ]);

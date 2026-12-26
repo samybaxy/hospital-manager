@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import { api } from '../../services/apiService';
 import { money, errorMessage, inputClass } from '../../components/billing/billingUtils';
+import { useUserAccess } from '../../hooks/useUserAccess';
+import { PaymentFields, paymentProblem, submitPayment } from '../../components/billing/PaymentFields';
 import { ChargeEditor } from './BillView';
 
 /**
@@ -12,13 +14,22 @@ import { ChargeEditor } from './BillView';
  */
 const NewBill = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [search, setSearch] = useState('');
   const [results, setResults] = useState(null);
-  const [patient, setPatient] = useState(null);
+  // A patient just registered at the desk arrives already chosen
+  const [patient, setPatient] = useState(location.state?.patient || null);
   const [items, setItems] = useState([]);
   const [prices, setPrices] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const { hasAccess } = useUserAccess();
+  // Take the money with the bill: on by default, off to leave it waiting to pay
+  const [payNow, setPayNow] = useState(true);
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState('cash');
+  const [reference, setReference] = useState('');
+  const [proofs, setProofs] = useState([]);
 
   useEffect(() => { api.get('/billing/prices').then(({ data }) => setPrices(data)).catch(() => {}); }, []);
 
@@ -45,16 +56,32 @@ const NewBill = () => {
 
   const total = items.reduce((sum, i) => sum + i.amount, 0);
 
+  // Amount defaults to the full total; a smaller figure is a part payment
+  const payAmount = amount === '' ? total : amount;
+
   const create = async () => {
-    setBusy(true);
     setError(null);
+    const payment = { amount: payAmount, method, reference, proofs };
+    if (payNow) {
+      const problem = paymentProblem(payment, total);
+      if (problem) { setError(problem); return; }
+    }
+    setBusy(true);
+    let billId = null;
     try {
       const { data } = await api.post('/billing/bills', {
         patient_id: patient.id,
-        items: items.map(({ label, amount, ...rest }) => rest),
+        items: items.map(({ label, amount: _a, ...rest }) => rest),
       });
-      navigate(`/billing/bills/${data.id}`);
+      billId = data.id;
+      if (!payNow) { navigate(`/billing/bills/${billId}`); return; }
+      navigate(...(await submitPayment(billId, payment)));
     } catch (err) {
+      if (billId) {
+        // The bill exists; finish the payment on its page
+        navigate(`/billing/bills/${billId}`, { state: { payError: errorMessage(err, 'The bill was created but the payment could not be saved.') } });
+        return;
+      }
       setError(errorMessage(err, 'The bill could not be created.'));
       setBusy(false);
     }
@@ -82,7 +109,11 @@ const NewBill = () => {
               placeholder="Type the patient's name, phone or patient number" aria-label="Find a patient" />
             {results && (
               results.length === 0 ? (
-                <p className="pt-3 text-sm text-gray-500">No registered patient matches. Patients are registered at the OPD.</p>
+                <p className="pt-3 text-sm text-gray-500">No registered patient matches.{' '}
+                  {hasAccess('create_patients')
+                    ? <Link to="/patients/new" className="text-blue-600 hover:text-blue-800">Register a new patient</Link>
+                    : 'Patients are registered at the OPD.'}
+                </p>
               ) : (
                 <ul className="mt-2 divide-y divide-gray-100 rounded border border-gray-200">
                   {results.map((p) => (
@@ -119,12 +150,37 @@ const NewBill = () => {
         <ChargeEditor prices={prices} onAdd={addItem} busy={busy} />
       </Card>
 
+      <Card title="3. Payment">
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            {[[true, 'Paying now'], [false, 'Pay later']].map(([value, label]) => (
+              <label key={label} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-md border px-2 text-sm font-medium ${payNow === value ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700'}`}>
+                <input type="radio" name="pay_now" checked={payNow === value} onChange={() => setPayNow(value)} className="sr-only" />
+                {label}
+              </label>
+            ))}
+          </div>
+          {payNow ? (
+            <>
+              <label className="block text-sm">
+                <span className="block text-gray-600 mb-1">Amount received (₦)</span>
+                <input type="number" min="0.01" step="0.01" max={total || undefined} value={payAmount || ''} onChange={(e) => setAmount(e.target.value)} className={`${inputClass} text-lg font-semibold`} />
+                <span className="block pt-1 text-xs text-gray-500">Total {money(total)}. A smaller amount is recorded as part payment.</span>
+              </label>
+              <PaymentFields {...{ method, setMethod, reference, setReference, proofs, setProofs, busy }} />
+            </>
+          ) : (
+            <p className="text-sm text-gray-500">The bill waits on the cash desk until it is paid.</p>
+          )}
+        </div>
+      </Card>
+
       {error && <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
       <div className="flex justify-end gap-2">
         <Link to="/billing"><Button variant="outline">Cancel</Button></Link>
-        <Button onClick={create} disabled={!patient || items.length === 0 || busy}>
-          {busy ? 'Creating…' : `Create bill${items.length ? ` · ${money(total)}` : ''}`}
+        <Button variant={payNow ? 'success' : 'primary'} onClick={create} disabled={!patient || items.length === 0 || busy}>
+          {busy ? 'Saving…' : payNow ? `Create bill & receive ${money(Number(payAmount) || 0)}` : `Create bill${items.length ? ` · ${money(total)}` : ''}`}
         </Button>
       </div>
     </div>
